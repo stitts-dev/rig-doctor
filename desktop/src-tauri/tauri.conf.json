@@ -35,6 +35,12 @@
       }
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM0NjE5RTkyMzIxRUEzREMKUldUY294NHlrcDVoeEQyK25mU0xhcE1JbUQ5Sko2V29xaHJDYTBTLzkxS0lUMTY0STA3U3RxUFEK",
+      "endpoints": ["https://github.com/stitts-dev/rig-doctor/releases/latest/download/latest.json"]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

@@ -215,12 +215,21 @@ const KNOWN_GAMES: &[(&str, &str)] = &[
 /// Folders game launchers install into. A program running from one is a game.
 const GAME_DIRS: &[&str] = &["\\steamapps\\common\\", "\\riot games\\", "\\epic games\\", "\\xboxgames\\", "\\call of duty\\", "\\gog galaxy\\games\\", "\\ea games\\", "\\ubisoft game launcher\\games\\", "\\battlestate games\\"];
 
+/// Programs that ship in a game's folder and run beside it, or without it: crash handlers,
+/// launchers and their helpers. Riot's sit in the tray all day, so counting them as "a game is
+/// running" would hold an update forever.
+fn is_support(name: &str) -> bool {
+    ["crashhandler", "crashreport", "bootstrapper", "launcher", "helper", "updater", "installer", "service"].iter().any(|w| name.contains(w))
+        || name.starts_with("riotclient")
+        || name.starts_with("leagueclient")
+}
+
 /// Whether the focused program is a game. A known name or a launcher's install folder is enough.
 /// Otherwise it has to be fullscreen and, when the GPU can be read, actually using it: that keeps
 /// a fullscreen editor or document from counting.
 pub fn is_game(exe: &str, path: Option<&str>, fullscreen: bool, gpu_util: Option<u32>) -> bool {
     let name = stem(exe);
-    if NOT_GAMES.contains(&name.as_str()) {
+    if NOT_GAMES.contains(&name.as_str()) || is_support(&name) {
         return false;
     }
     if KNOWN_GAMES.iter().any(|(k, _)| *k == name) || name.ends_with("-win64-shipping") {
@@ -230,6 +239,24 @@ pub fn is_game(exe: &str, path: Option<&str>, fullscreen: bool, gpu_util: Option
         return true;
     }
     fullscreen && gpu_util.is_none_or(|u| u >= GAME_GPU_PCT)
+}
+
+/// A game that is running right now, by its display name, whether or not it has focus. Judged by
+/// name and install folder only: without a window to look at, "fullscreen" means nothing.
+#[cfg(windows)]
+pub fn running_game() -> Option<String> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes().values().find_map(|p| {
+        let exe = p.name().to_string_lossy().into_owned();
+        let path = p.exe().map(|e| e.to_string_lossy().into_owned());
+        is_game(&exe, path.as_deref(), false, None).then(|| game_name(&exe, ""))
+    })
+}
+
+#[cfg(not(windows))]
+pub fn running_game() -> Option<String> {
+    None
 }
 
 /// What to call a game on screen: its known name, else its window title, else its process name.
@@ -880,6 +907,8 @@ mod tests {
             ("ProjectZomboid64.exe", r"C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid\ProjectZomboid64.exe"),
             ("ROB RUN.exe", r"D:\SteamLibrary\steamapps\common\Rob Run\ROB RUN.exe"),
             ("FortniteClient-Win64-Shipping.exe", r"C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe"),
+            // Call of Duty's second game process, seen in a live session.
+            ("sp26-cod.exe", r"D:\SteamLibrary\steamapps\common\Call of Duty HQ\sp26\sp26-cod.exe"),
         ];
         for (exe, path) in games {
             assert!(is_game(exe, Some(path), false, Some(3)), "{exe}");
@@ -896,6 +925,13 @@ mod tests {
             ("BsgLauncher.exe", r"D:\Battlestate Games\BsgLauncher\BsgLauncher.exe"),
             ("LosslessScaling.exe", r"C:\Program Files (x86)\Steam\steamapps\common\Lossless Scaling\LosslessScaling.exe"),
             ("steam.exe", r"C:\Program Files (x86)\Steam\steam.exe"),
+            // Seen running beside a live Call of Duty session and an idle Riot Client.
+            ("RiotClientCrashHandler.exe", r"C:\Riot Games\Riot Client\RiotClientCrashHandler.exe"),
+            ("bootstrapper.exe", r"D:\SteamLibrary\steamapps\common\Call of Duty HQ\bootstrapper.exe"),
+            ("bootstrapperCrashHandler.exe", r"D:\SteamLibrary\steamapps\common\Call of Duty HQ\bootstrappercrashhandler.exe"),
+            ("codCrashHandler.exe", r"D:\SteamLibrary\steamapps\common\Call of Duty HQ\codCrashHandler.exe"),
+            ("UnityCrashHandler64.exe", r"C:\Program Files (x86)\Steam\steamapps\common\RimWorld\UnityCrashHandler64.exe"),
+            ("CODBrokerService.exe", r"D:\SteamLibrary\steamapps\common\Call of Duty HQ\CODBrokerService.exe"),
         ];
         for (exe, path) in not_games {
             assert!(!is_game(exe, Some(path), true, Some(60)), "{exe}");

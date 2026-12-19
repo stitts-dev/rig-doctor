@@ -1,6 +1,7 @@
 import { createBackend, type Backend } from "./backend";
 import { mountBilling, type BillingUi } from "./billing";
 import { mountMiniScreen } from "./miniscreen";
+import { mountUpdate } from "./update";
 import { mountDock } from "./dock";
 import { DEFAULT_GAME, isGameProcess, mountRelay, type RelayStatus, type RelayUi } from "./relay";
 import { RouteGlobe, type ArcDatum, type LabelWant, type LanePulse, type NodeKind, type PointDatum, type RaceLane, type RaceRun, type Territory } from "./globe";
@@ -2832,6 +2833,7 @@ async function boot(): Promise<void> {
   // billing there is no refund to decide, so the card stays out of the Relay section.
   billingUi = mountBilling(api, document.getElementById("billing")!, { monthCard });
   mountMiniScreen(api, document.getElementById("miniScreen")!);
+  mountUpdate(api, document.getElementById("update")!);
   setStatus("loading land");
   await globe.loadLand("/countries.geojson").catch(() => setStatus("land data missing"));
   await loadConfig();

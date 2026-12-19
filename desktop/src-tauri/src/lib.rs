@@ -29,6 +29,7 @@ pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod update;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -767,6 +768,7 @@ fn tailscale_peers() -> Result<Vec<TsPeer>, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
             app.manage(AppState {
@@ -776,6 +778,7 @@ pub fn run() {
             app.manage(geoip::GeoDb::load(dir.join("geoip")));
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
+            update::start(app.handle());
             // Started at sign-in for the panel's sake: keep the main window out of the way.
             if std::env::args().any(|a| a == panel::BACKGROUND_FLAG) {
                 if let Some(main) = app.get_webview_window("main") {
@@ -856,7 +859,9 @@ pub fn run() {
             route_auto::match_race,
             panel::panel_snapshot,
             panel::panel_status,
-            panel::panel_set_autostart
+            panel::panel_set_autostart,
+            update::update_status,
+            update::update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
