@@ -2,6 +2,7 @@ import { createBackend, type Backend } from "./backend";
 import { mountBilling, type BillingUi } from "./billing";
 import { mountMiniScreen } from "./miniscreen";
 import { mountUpdate } from "./update";
+import { mountTitlebar } from "./titlebar";
 import { mountDock } from "./dock";
 import { DEFAULT_GAME, isGameProcess, mountRelay, type RelayStatus, type RelayUi } from "./relay";
 import { RouteGlobe, type ArcDatum, type LabelWant, type LanePulse, type NodeKind, type PointDatum, type RaceLane, type RaceRun, type Territory } from "./globe";
@@ -2834,6 +2835,7 @@ async function boot(): Promise<void> {
   billingUi = mountBilling(api, document.getElementById("billing")!, { monthCard });
   mountMiniScreen(api, document.getElementById("miniScreen")!);
   mountUpdate(api, document.getElementById("update")!);
+  mountTitlebar(document.getElementById("top")!, document.getElementById("winControls")!);
   setStatus("loading land");
   await globe.loadLand("/countries.geojson").catch(() => setStatus("land data missing"));
   await loadConfig();

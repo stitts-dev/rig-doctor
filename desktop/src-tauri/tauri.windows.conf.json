@@ -1,0 +1,15 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Rig Doctor Globe",
+        "width": 1480,
+        "height": 920,
+        "minWidth": 960,
+        "minHeight": 620,
+        "backgroundColor": "#000000",
+        "decorations": false
+      }
+    ]
+  }
+}
