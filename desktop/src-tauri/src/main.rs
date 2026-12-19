@@ -11,5 +11,9 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--relay") {
         std::process::exit(rig_doctor_globe_lib::relay::cli(&args[i + 1..]));
     }
+    // Whether the mini-screen panel starts with Windows: --panel-autostart on | off | status.
+    if let Some(i) = args.iter().position(|a| a == "--panel-autostart") {
+        std::process::exit(rig_doctor_globe_lib::panel::cli(&args[i + 1..]));
+    }
     rig_doctor_globe_lib::run()
 }
