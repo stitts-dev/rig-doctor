@@ -3,7 +3,8 @@ import { mountBilling, type BillingUi } from "./billing";
 import { mountMiniScreen } from "./miniscreen";
 import { mountUpdate } from "./update";
 import { mountTitlebar } from "./titlebar";
-import { mountDock, openLeftUnlessChosen } from "./dock";
+import { mountDock, openLeftPanel, openLeftUnlessChosen } from "./dock";
+import { mountStatusCard } from "./statuscard";
 import { DEFAULT_GAME, isGameProcess, mountRelay, type RelayStatus, type RelayUi } from "./relay";
 import { RouteGlobe, type ArcDatum, type LabelWant, type LanePulse, type NodeKind, type PointDatum, type RaceLane, type RaceRun, type Territory } from "./globe";
 import { estimateLegMs, fitsNeighbours, haversineKm, isPrivateIp, placeFromRdns, plausibleForRtt, REALISTIC, type Anchor } from "./geo";
@@ -151,25 +152,17 @@ function idleStatus(): string {
   return api?.mock ? "replay data" : "";
 }
 
-/** Header chip: the path game traffic takes now, so the connection count is never read as relay state. */
-function renderPathChip(): void {
-  const t = state.tunnel;
-  const chip = $("pathChip");
-  const on = t?.state === "up";
-  // "Game traffic · " is its own span so a narrow header can drop it and keep the answer.
-  const lead = `<span class="lead">Game traffic · </span>`;
-  chip.innerHTML = !t ? `${lead}checking` : on ? `${lead}via ${esc(t.name ?? "relay")}` : t.state === "down" ? `${lead}direct` : `Relay ${t.state === "degraded" ? "partly on" : esc(t.state)}`;
-  chip.classList.toggle("on", on);
-  chip.title = on ? "Your game traffic goes through this relay. Turn it off in the Relay section or the Relays list." : "Your game traffic goes straight to the game server. Connect a relay in the Relays list or pick Auto in the Relay section.";
-  const m = state.lastMatch;
-  const ms = $("pathMs");
-  ms.hidden = !m;
-  if (m) {
-    ms.innerHTML = `${Math.round(m.median_ms)}<small>ms</small>`;
-    const via = m.path === "direct" ? "direct" : m.path === "unknown" ? "path unknown" : m.path === "mixed" ? "relay switched mid-match" : `via ${m.path}`;
-    const loss = m.loss > 0 ? `${(m.loss * 100).toFixed(1)}% loss` : "no loss";
-    ms.title = `League's own ping for your last match (${via}): median ${Math.round(m.median_ms)} ms, p95 ${Math.round(m.p95_ms)} ms, ${loss}.`;
-  }
+/** The status card over the globe: which way game traffic goes, what the matches say, one action. */
+let drawStatusCard: ((input: import("./statuscard").CardInput) => void) | undefined;
+
+function renderStatusCard(): void {
+  drawStatusCard?.({
+    tunnel: state.tunnel ?? null,
+    race: state.race.data,
+    lastMs: state.lastMatch?.median_ms ?? null,
+    liveMs: state.race.live?.samples.at(-1)?.ms ?? null,
+    relay: relayUi?.view() ?? { auto: false, busy: false, doing: "", error: "" },
+  });
 }
 
 function setStatus(text: string, busy = false): void {
@@ -1825,7 +1818,7 @@ async function ingestMatches(): Promise<void> {
   try {
     const r = await api.call<{ added: MatchPing[]; last: MatchPing | null }>("match_ingest");
     state.lastMatch = r.last;
-    renderPathChip();
+    renderStatusCard();
     if (r.added.length) {
       void loadRace();
       void readProofLog().then(renderProof);
@@ -2185,6 +2178,7 @@ async function loadRace(): Promise<void> {
   } catch {
     state.race.data = undefined;
   }
+  renderStatusCard();
   renderRaceKey();
   if (state.race.open) draw();
 }
@@ -2463,6 +2457,7 @@ async function pollLive(): Promise<void> {
       : undefined;
   const changed = !!was !== !!live || was?.id !== live?.id || was?.samples.length !== live?.samples.length || was?.path !== live?.path || rateText(rate?.rx ?? 0) !== rateText(state.race.rate?.rx ?? 0) || rateText(rate?.tx ?? 0) !== rateText(state.race.rate?.tx ?? 0);
   Object.assign(state.race, { live: live ?? undefined, liveAt: now, rate });
+  renderStatusCard();
   if (live && !state.race.opened.has(live.id)) {
     state.race.opened.add(live.id);
     if (!state.race.open && !state.proof.open && !state.peak.open && !state.passport.open && !state.gainMap.open) return toggleRace(true);
@@ -2776,6 +2771,12 @@ async function boot(): Promise<void> {
   wireUi();
   wirePeak();
   wireProof();
+  // The card's one button does what the Relay section's own button does, or takes the user to it.
+  drawStatusCard = mountStatusCard(document.getElementById("statusCard")!, (kind) => {
+    if (kind === "on" || kind === "off") return relayUi?.toggle();
+    openLeftPanel();
+    if (kind === "join") relayUi?.focusInvite();
+  });
   relayUi = mountRelay(api, document.getElementById("relay")!, {
     game: {
       current: () => state.config.game || DEFAULT_GAME,
@@ -2798,11 +2799,13 @@ async function boot(): Promise<void> {
       if (r.record) void readProofLog().then(renderProof);
     },
     // The map and the Relays list mark the relay the tunnel is on.
+    onRender: () => renderStatusCard(),
     onStatus: (s) => {
       // No relay yet: the first thing to do is join one, and that lives in the Controls panel.
       if (!s.imported) openLeftUnlessChosen();
       const was = state.tunnel;
       state.tunnel = s;
+      renderStatusCard();
       // Billing is the tunnel's relay's: picking another relay reads that one's.
       if (was && was.name !== s.name) void billingUi?.refresh();
       if (was?.name === s.name && was?.state === s.state) return;
@@ -2811,7 +2814,7 @@ async function boot(): Promise<void> {
         void loadRelayGain(false);
         if (state.gainMap.open) void loadGainMap(false);
       }
-      renderPathChip();
+      renderStatusCard();
       renderRank(rankedRelays);
       draw();
     },
@@ -2835,7 +2838,7 @@ async function boot(): Promise<void> {
     e.preventDefault();
     void api.call("plugin:opener|open_url", { url: a.href }).catch(() => {});
   });
-  renderPathChip();
+  renderStatusCard();
   const monthCard = mountRelayMonth();
   mountRelayGain();
   // On a billed relay this month's verdict reads under Billing, beside what it decides. Without

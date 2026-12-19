@@ -10,7 +10,7 @@
     <div id="app">
       <header id="top" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region><span class="word" data-tauri-drag-region>Rig Doctor</span><span class="sep" data-tauri-drag-region></span><span class="sub" data-tauri-drag-region>Route Globe</span></div>
-        <div class="live" id="live"><span class="path" id="pathChip" title="Where your game traffic goes right now">Game traffic · checking</span><span class="path-ms" id="pathMs" hidden></span><span class="pulse"></span><span id="status" title="What the app is doing right now">Starting</span></div>
+        <div class="live" id="live"><span class="pulse"></span><span id="status" title="What the app is doing right now">Starting</span></div>
         <div class="views">
           <button class="btn ghost" type="button" id="viewHome" title="Center on this machine">Home</button>
           <button class="btn ghost" type="button" id="viewFit" title="Frame the selected route">Fit</button>
@@ -45,6 +45,7 @@
 
       <main id="stage">
         <div id="globe"></div>
+        <section class="status-card" id="statusCard" aria-label="Where your game traffic goes" aria-live="polite" hidden></section>
         <div class="legend">
           <span><i class="sw now"></i>Current path</span>
           <span><i class="sw best"></i>Via relay</span>

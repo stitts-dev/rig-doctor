@@ -32,6 +32,11 @@ export function openLeftUnlessChosen(): void {
   if (!chosen()) openLeft?.();
 }
 
+/** Opens the left panel because the user asked for something that lives in it. */
+export function openLeftPanel(): void {
+  openLeft?.();
+}
+
 function save(s: Record<Side, boolean>): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));

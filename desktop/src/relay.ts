@@ -211,6 +211,8 @@ export interface RelayOptions {
   onStatus?: (status: RelayStatus) => void;
   /** Called after a relay config is imported, so other lists can pick it up. */
   onRelaysChanged?: () => void;
+  /** Called whenever the section redraws, so the status card can follow its mode, progress and errors. */
+  onRender?: () => void;
 }
 
 export interface RelayUi {
@@ -220,12 +222,17 @@ export interface RelayUi {
   disconnect: () => void;
   busy: () => boolean;
   fillGames: () => void;
+  /** Presses the section's own On/Off button, with all its checks and warnings. */
+  toggle: () => void;
+  /** What the section is doing, for the status card. */
+  view: () => { auto: boolean; busy: boolean; doing: string; error: string };
+  /** Puts the cursor in the invite box. */
+  focusInvite: () => void;
 }
 
 export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions = {}): RelayUi {
   root.innerHTML = `
     <div class="label"><span>Relay</span><span class="num" data-r="state">Off</span></div>
-    <div class="relay-now" data-r="now" aria-live="polite"></div>
     <ol class="flow" data-r="flow" aria-label="What Rig Doctor is doing now" aria-live="polite"></ol>
     <div class="relay-row">
       <div class="seg" role="group" aria-label="Relay mode">
@@ -267,7 +274,6 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     <div class="foot relay-err" data-r="err" hidden></div>`;
   const $ = <T extends HTMLElement>(k: string) => root.querySelector<T>(`[data-r="${k}"]`)!;
   const stateEl = $("state");
-  const nowEl = $("now");
   const toggle = $<HTMLButtonElement>("toggle");
   const file = $<HTMLInputElement>("file");
   const on = $<HTMLButtonElement>("on");
@@ -347,7 +353,6 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     test.disabled = busy || s?.state !== "up";
     // One control and one sentence: which way game traffic goes, and the one button that changes it.
     const live = !!s && s.state !== "down";
-    nowEl.innerHTML = !s ? "Checking…" : s.state === "up" && s.name ? `<b>Via ${esc(s.name)}</b> · game traffic goes through the relay` : s.state === "down" ? "<b>Direct</b> · game traffic goes straight to the game server" : `<b>${esc(STATE_TEXT[s.state])}</b>`;
     toggle.textContent = live ? "Turn relay off" : "Turn relay on";
     toggle.disabled = live ? off.disabled : on.disabled;
     toggle.classList.toggle("is-on", live);
@@ -379,8 +384,8 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     info.hidden = !lines.length;
     // The relay's address stays out of the panel, which gets screenshotted. Hovering the state shows it.
     const where = s?.endpoint ? `Relay ${s.name ?? ""} at ${s.endpoint}` : "";
-    stateEl.title = where;
-    nowEl.title = [where, ...healthy].filter(Boolean).join(" · ");
+    stateEl.title = [where, ...healthy].filter(Boolean).join(" · ");
+    opts.onRender?.();
     renderAuto();
     renderFlow();
   };
@@ -646,5 +651,14 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     if (!busy) void refresh();
   }, 5000);
   setInterval(() => void check(), CHECK_EVERY_MS);
-  return { refresh, connect, disconnect, busy: () => busy, fillGames };
+  return {
+    refresh,
+    connect,
+    disconnect,
+    busy: () => busy,
+    fillGames,
+    toggle: () => toggle.click(),
+    view: () => ({ auto, busy, doing, error: err.hidden ? "" : (err.textContent ?? "") }),
+    focusInvite: () => $<HTMLInputElement>("invite").focus(),
+  };
 }
