@@ -187,7 +187,7 @@ const NOT_GAMES: &[&str] = &[
     "powerpnt", "code", "devenv", "windowsterminal", "searchhost", "shellexperiencehost", "startmenuexperiencehost", "lockapp", "steam",
     "steamwebhelper", "discord", "spotify", "claude", "zoom", "ms-teams", "teams", "photos", "taskmgr", "dwm", "riotclientservices",
     "riot client", "leagueclient", "leagueclientux", "battle.net", "epicgameslauncher", "rig-doctor-globe", "blender", "resolve", "premiere pro",
-    "afterfx", "photoshop",
+    "afterfx", "photoshop", "leagueclientuxrender", "bsglauncher", "losslessscaling",
 ];
 
 /// Games recognised by process name, with the name to show. Anything else falls to the path and
@@ -208,10 +208,12 @@ const KNOWN_GAMES: &[(&str, &str)] = &[
     ("destiny2", "Destiny 2"),
     ("eldenring", "Elden Ring"),
     ("helldivers2", "Helldivers 2"),
+    ("escapefromtarkov", "Escape from Tarkov"),
+    ("escapefromtarkovarena", "Escape from Tarkov: Arena"),
 ];
 
 /// Folders game launchers install into. A program running from one is a game.
-const GAME_DIRS: &[&str] = &["\\steamapps\\common\\", "\\riot games\\", "\\epic games\\", "\\xboxgames\\", "\\call of duty\\", "\\gog galaxy\\games\\", "\\ea games\\", "\\ubisoft game launcher\\games\\"];
+const GAME_DIRS: &[&str] = &["\\steamapps\\common\\", "\\riot games\\", "\\epic games\\", "\\xboxgames\\", "\\call of duty\\", "\\gog galaxy\\games\\", "\\ea games\\", "\\ubisoft game launcher\\games\\", "\\battlestate games\\"];
 
 /// Whether the focused program is a game. A known name or a launcher's install folder is enough.
 /// Otherwise it has to be fullscreen and, when the GPU can be read, actually using it: that keeps
@@ -861,6 +863,44 @@ mod tests {
         for exe in ["chrome.exe", "explorer.exe", "msedge.exe", "vlc.exe", "LeagueClientUx.exe", "steam.exe", "rig-doctor-globe.exe"] {
             assert!(!is_game(exe, Some(r"C:\Riot Games\x.exe"), true, Some(99)), "{exe}");
         }
+    }
+
+    /// Real program names and folders from an actual gaming PC, each at its worst case for
+    /// detection: windowed, with the GPU idle (a menu or loading screen).
+    #[test]
+    fn installed_games_count_and_their_launchers_do_not() {
+        let games = [
+            ("League of Legends.exe", r"C:\Riot Games\League of Legends\Game\League of Legends.exe"),
+            ("TFTClient.exe", r"C:\Riot Games\Teamfight Tactics\TFTClient.exe"),
+            ("cod.exe", r"D:\SteamLibrary\steamapps\common\Call of Duty HQ\cod.exe"),
+            ("EscapeFromTarkov.exe", r"D:\Battlestate Games\Escape from Tarkov\EscapeFromTarkov.exe"),
+            ("EscapeFromTarkovArena.exe", r"C:\Battlestate Games\Escape from Tarkov Arena\EscapeFromTarkovArena.exe"),
+            ("RimWorldWin64.exe", r"C:\Program Files (x86)\Steam\steamapps\common\RimWorld\RimWorldWin64.exe"),
+            ("BloonsTD6.exe", r"C:\Program Files (x86)\Steam\steamapps\common\BloonsTD6\BloonsTD6.exe"),
+            ("ProjectZomboid64.exe", r"C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid\ProjectZomboid64.exe"),
+            ("ROB RUN.exe", r"D:\SteamLibrary\steamapps\common\Rob Run\ROB RUN.exe"),
+            ("FortniteClient-Win64-Shipping.exe", r"C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe"),
+        ];
+        for (exe, path) in games {
+            assert!(is_game(exe, Some(path), false, Some(3)), "{exe}");
+        }
+        // Anti-cheat can hide a game's path. The ones that matter are still known by name.
+        for exe in ["League of Legends.exe", "cod.exe", "EscapeFromTarkov.exe", "FortniteClient-Win64-Shipping.exe"] {
+            assert!(is_game(exe, None, false, Some(3)), "{exe}");
+        }
+        let not_games = [
+            ("LeagueClientUx.exe", r"C:\Riot Games\League of Legends\LeagueClientUx.exe"),
+            ("LeagueClientUxRender.exe", r"C:\Riot Games\League of Legends\LeagueClientUxRender.exe"),
+            ("Riot Client.exe", r"C:\Riot Games\Riot Client\Riot Client.exe"),
+            ("RiotClientServices.exe", r"C:\Riot Games\Riot Client\RiotClientServices.exe"),
+            ("BsgLauncher.exe", r"D:\Battlestate Games\BsgLauncher\BsgLauncher.exe"),
+            ("LosslessScaling.exe", r"C:\Program Files (x86)\Steam\steamapps\common\Lossless Scaling\LosslessScaling.exe"),
+            ("steam.exe", r"C:\Program Files (x86)\Steam\steam.exe"),
+        ];
+        for (exe, path) in not_games {
+            assert!(!is_game(exe, Some(path), true, Some(60)), "{exe}");
+        }
+        assert_eq!(game_name("EscapeFromTarkov.exe", "EscapeFromTarkov"), "Escape from Tarkov");
     }
 
     #[test]
