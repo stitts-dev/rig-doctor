@@ -10,16 +10,16 @@
     <div id="app">
       <header id="top" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region><span class="word" data-tauri-drag-region>Rig Doctor</span><span class="sep" data-tauri-drag-region></span><span class="sub" data-tauri-drag-region>Route Globe</span></div>
-        <div class="live" id="live"><span class="path" id="pathChip" title="Where your game traffic goes right now">Game traffic · checking</span><span class="path-ms" id="pathMs" hidden></span><span class="pulse"></span><span id="status" title="Connections this PC has open. This is not the relay state.">Starting</span></div>
+        <div class="live" id="live"><span class="path" id="pathChip" title="Where your game traffic goes right now">Game traffic · checking</span><span class="path-ms" id="pathMs" hidden></span><span class="pulse"></span><span id="status" title="What the app is doing right now">Starting</span></div>
         <div class="views">
           <button class="btn ghost" type="button" id="viewHome" title="Center on this machine">Home</button>
           <button class="btn ghost" type="button" id="viewFit" title="Frame the selected route">Fit</button>
           <button class="btn ghost" type="button" id="viewSpin" aria-pressed="false" title="Slow rotation">Spin</button>
-          <button class="btn" type="button" id="viewRace" aria-pressed="false" title="League's own in-game ping, direct against the relay, over your last clean matches">Race</button>
-          <button class="btn" type="button" id="viewPassport" aria-pressed="false" title="Every city and network your traffic has crossed, and your personal bests">Passport</button>
-          <button class="btn" type="button" id="viewGainMap" aria-pressed="false" title="Which ISP networks your relay helps, from what its players measured">ISPs</button>
-          <button class="btn" type="button" id="viewProof" aria-pressed="false" title="Measure the direct route and the relay route to the same server">Proof</button>
-          <button class="btn" type="button" id="viewPeak" aria-pressed="false" title="Scheduled peak-hour traces and what they show">Peak log</button>
+          <button class="btn" type="button" id="viewRace" aria-pressed="false" title="League's own in-game ping, direct against the relay, over your last clean matches">Direct vs relay</button>
+          <button class="btn" type="button" id="viewPassport" aria-pressed="false" title="Every city and network your traffic has crossed, and your personal bests">History</button>
+          <button class="btn" type="button" id="viewGainMap" aria-pressed="false" title="Which ISP networks your relay helps, from what its players measured">Who it helps</button>
+          <button class="btn" type="button" id="viewProof" aria-pressed="false" title="Measure the direct route and the relay route to the same server">Test relay</button>
+          <button class="btn" type="button" id="viewPeak" aria-pressed="false" title="Ping samples taken on a schedule at the busiest hours, and what they show">Evening log</button>
         </div>
         <div class="win-controls" id="winControls" hidden></div>
       </header>
@@ -54,9 +54,9 @@
         <div class="race-key" id="raceKey" hidden aria-live="polite"></div>
         <div class="race-key" id="passportKey" hidden aria-live="polite"></div>
         <div class="race-key" id="gainKey" hidden aria-live="polite"></div>
-        <section id="proof" class="peak proof" hidden aria-label="Relay proof">
+        <section id="proof" class="peak proof" hidden aria-label="Relay test">
           <div class="peak-head">
-            <div class="label"><span>Relay proof</span><span id="proofWhen" class="num"></span></div>
+            <div class="label"><span>Relay test</span><span id="proofWhen" class="num"></span></div>
             <form id="proofForm" class="peak-form" autocomplete="off">
               <label>Target<input id="proofTarget" required spellcheck="false" size="13" /></label>
               <label>Pings<input id="proofPings" type="number" min="10" max="500" value="50" required /></label>
@@ -84,9 +84,9 @@
             </div>
           </div>
         </section>
-        <section id="peak" class="peak" hidden aria-label="Peak-hour trace log">
+        <section id="peak" class="peak" hidden aria-label="Evening log">
           <div class="peak-head">
-            <div class="label"><span>Peak-hour log</span><span id="peakRange" class="num"></span></div>
+            <div class="label"><span>Evening log</span><span id="peakRange" class="num"></span></div>
             <form id="peakForm" class="peak-form" autocomplete="off">
               <label>Target<input id="peakTarget" required spellcheck="false" size="13" /></label>
               <label>From<input id="peakStart" required pattern="\d{1,2}:\d{2}" size="5" /></label>

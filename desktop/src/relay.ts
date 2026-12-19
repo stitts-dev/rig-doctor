@@ -250,7 +250,8 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
       <table class="relay-hosts" data-r="hosts" aria-label="Score per host" hidden></table>
       <div class="foot" data-r="pick"></div>
     </div>
-    <details class="relay-setup">
+    <div class="relay-first" data-r="joinSlot" hidden><div class="foot">Have a relay invite? Paste it here.</div></div>
+    <details class="relay-setup" data-r="setup">
       <summary>Setup and testing</summary>
       <label class="relay-row relay-game" title="Auto never switches while this game is in a match, and aims at its server"><span>Game</span><select data-r="game" aria-label="Game to watch"></select></label>
       <div class="relay-row">
@@ -287,6 +288,8 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
   const modeHint = $("modeHint");
   const fileBtn = $("fileBtn");
   const joinForm = $<HTMLFormElement>("joinForm");
+  const joinSlot = $("joinSlot");
+  const setup = $("setup");
   const inviteIn = $<HTMLInputElement>("invite");
   const joinBtn = $<HTMLButtonElement>("joinBtn");
   gameSel.closest("label")!.hidden = !opts.game;
@@ -350,11 +353,16 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     toggle.classList.toggle("is-on", live);
     // A disabled button says why on hover, and Import stands out until there is a relay to use.
     const noRelay = !!s && !s.imported;
-    toggle.title = live ? "Send game traffic straight to the game server" : !s?.installed && s ? "Install WireGuard first" : !!s && !s.imported ? "Join a relay under Setup first" : "Send game traffic through the relay";
+    toggle.title = live ? "Send game traffic straight to the game server" : !s?.installed && s ? "Install WireGuard first" : !!s && !s.imported ? "Join a relay first: paste your invite below" : "Send game traffic through the relay";
     on.title = !s?.installed && s ? "Install WireGuard first" : noRelay ? "Import a relay config first" : "Send game traffic through the relay";
     off.title = "Send game traffic straight to the game server";
     test.title = s?.state === "up" ? "Ping the relay through the tunnel" : "Turn the relay on to test it";
     fileBtn.classList.toggle("ghost", !noRelay);
+    // With no relay, joining one is the only useful thing to do, so the invite box sits in the open
+    // under the main button. Once a relay exists it goes back under Setup with the other one-offs.
+    const joinHome = noRelay ? joinSlot : setup;
+    if (joinForm.parentElement !== joinHome) joinHome.append(joinForm);
+    joinSlot.hidden = !noRelay;
     // Lines under the controls are only what needs reading: problems, a warning, a Test result.
     // A healthy tunnel's facts (a fresh handshake, or the relay answering the probe) go on the hover.
     const lines: string[] = [];
@@ -363,7 +371,7 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     else if (s?.state === "up" && s.probe_ms != null) healthy.push(`relay answering in ${Math.round(s.probe_ms)} ms`);
     else if (s?.state === "up" && !s.detail) lines.push(handshakeText(null));
     if (latency && s?.state === "up") lines.push(latency);
-    if (s && !s.imported) lines.push("No relay yet: join one under Setup.");
+    if (s && !s.imported) lines.push("No relay yet. Paste your invite above to join one.");
     // With a probe reply, the backend's detail only explains why there is no handshake time.
     if (s?.detail) (s.state === "up" && s.probe_ms != null ? healthy : lines).push(s.detail);
     if (warning) lines.unshift(warning);

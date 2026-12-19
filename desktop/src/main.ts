@@ -3,7 +3,7 @@ import { mountBilling, type BillingUi } from "./billing";
 import { mountMiniScreen } from "./miniscreen";
 import { mountUpdate } from "./update";
 import { mountTitlebar } from "./titlebar";
-import { mountDock } from "./dock";
+import { mountDock, openLeftUnlessChosen } from "./dock";
 import { DEFAULT_GAME, isGameProcess, mountRelay, type RelayStatus, type RelayUi } from "./relay";
 import { RouteGlobe, type ArcDatum, type LabelWant, type LanePulse, type NodeKind, type PointDatum, type RaceLane, type RaceRun, type Territory } from "./globe";
 import { estimateLegMs, fitsNeighbours, haversineKm, isPrivateIp, placeFromRdns, plausibleForRtt, REALISTIC, type Anchor } from "./geo";
@@ -144,8 +144,11 @@ function service(port: number): string | undefined {
   return undefined;
 }
 
+/** The header's status when nothing is happening: nothing. The connection count lives beside
+ * Processes in the Controls panel; here it answered no question a player has. The replay backend
+ * still says what it is, so sample data is never mistaken for this PC's. */
 function idleStatus(): string {
-  return `monitoring ${state.conns.length} connections${api?.mock ? " · replay data" : ""}`;
+  return api?.mock ? "replay data" : "";
 }
 
 /** Header chip: the path game traffic takes now, so the connection count is never read as relay state. */
@@ -153,7 +156,9 @@ function renderPathChip(): void {
   const t = state.tunnel;
   const chip = $("pathChip");
   const on = t?.state === "up";
-  chip.textContent = !t ? "Game traffic · checking" : on ? `Game traffic · via ${t.name ?? "relay"}` : t.state === "down" ? "Game traffic · direct" : `Relay ${t.state === "degraded" ? "partly on" : t.state}`;
+  // "Game traffic · " is its own span so a narrow header can drop it and keep the answer.
+  const lead = `<span class="lead">Game traffic · </span>`;
+  chip.innerHTML = !t ? `${lead}checking` : on ? `${lead}via ${esc(t.name ?? "relay")}` : t.state === "down" ? `${lead}direct` : `Relay ${t.state === "degraded" ? "partly on" : esc(t.state)}`;
   chip.classList.toggle("on", on);
   chip.title = on ? "Your game traffic goes through this relay. Turn it off in the Relay section or the Relays list." : "Your game traffic goes straight to the game server. Connect a relay in the Relays list or pick Auto in the Relay section.";
   const m = state.lastMatch;
@@ -170,6 +175,7 @@ function renderPathChip(): void {
 function setStatus(text: string, busy = false): void {
   $("status").textContent = text;
   $("live").classList.toggle("busy", busy);
+  $("live").classList.toggle("quiet", !text);
 }
 
 // ---------- connections ----------
@@ -1933,7 +1939,7 @@ function renderRelayMonth(): void {
   el.dataset.verdict = m?.gained ? "gain" : "refund";
   el.innerHTML = m
     ? `<span class="chip${m.gained ? " fill" : ""}">${m.gained ? "Gain" : "Refund"}</span> This month: ${esc(m.text)}`
-    : `<span class="chip">Refund</span> This month: no comparisons yet, so no gain shown. Run one in Proof.`;
+    : `<span class="chip">Refund</span> This month: no comparisons yet, so no gain shown. Run one under Test relay.`;
 }
 
 // What players on this ISP network measured with the tunnel's relay, from the relay's gain table.
@@ -2793,6 +2799,8 @@ async function boot(): Promise<void> {
     },
     // The map and the Relays list mark the relay the tunnel is on.
     onStatus: (s) => {
+      // No relay yet: the first thing to do is join one, and that lives in the Controls panel.
+      if (!s.imported) openLeftUnlessChosen();
       const was = state.tunnel;
       state.tunnel = s;
       // Billing is the tunnel's relay's: picking another relay reads that one's.
