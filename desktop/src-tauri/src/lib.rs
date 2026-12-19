@@ -854,7 +854,9 @@ pub fn run() {
             route_auto::route_auto,
             route_auto::route_check,
             route_auto::match_race,
-            panel::panel_snapshot
+            panel::panel_snapshot,
+            panel::panel_status,
+            panel::panel_set_autostart
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

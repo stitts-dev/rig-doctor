@@ -113,21 +113,42 @@ pub struct Panel {
 
 /// Which anchor the next echo goes to. After `MISSES` unanswered echoes in a row it moves on to the
 /// next one, so a network that drops echoes to one anchor still gets measured.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Probe {
-    pub anchor: usize,
+    anchors: Vec<[u8; 4]>,
+    anchor: usize,
     misses: usize,
 }
 
+impl Default for Probe {
+    fn default() -> Self {
+        Probe::new(ANCHORS.to_vec())
+    }
+}
+
 impl Probe {
+    /// An empty list falls back to the built-in anchors.
+    pub fn new(anchors: Vec<[u8; 4]>) -> Self {
+        Probe { anchors: if anchors.is_empty() { ANCHORS.to_vec() } else { anchors }, anchor: 0, misses: 0 }
+    }
+
+    /// The anchors to use. A debug build reads `RIG_DOCTOR_PANEL_ANCHORS` ("240.0.0.1,240.0.0.2")
+    /// so an outage can be rehearsed with real unanswered echoes, without pulling the cable.
+    /// Release builds always use the built-in list.
+    pub fn from_env() -> Self {
+        let listed = if cfg!(debug_assertions) { std::env::var("RIG_DOCTOR_PANEL_ANCHORS").unwrap_or_default() } else { String::new() };
+        Probe::new(listed.split(',').filter_map(|a| a.trim().parse::<std::net::Ipv4Addr>().ok()).map(|a| a.octets()).collect())
+    }
+
     pub fn target(&self) -> [u8; 4] {
-        ANCHORS[self.anchor]
+        self.anchors[self.anchor]
     }
 
     pub fn record(&mut self, replied: bool) {
         self.misses = if replied { 0 } else { self.misses + 1 };
         if self.misses >= MISSES {
-            *self = Probe { anchor: (self.anchor + 1) % ANCHORS.len(), misses: 0 };
+            self.anchor = (self.anchor + 1) % self.anchors.len();
+            self.misses = 0;
         }
     }
 }
@@ -268,7 +289,9 @@ pub async fn panel_snapshot(app: AppHandle) -> Result<Snapshot, String> {
 
 // ---------- starting with Windows ----------
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg_attr(not(windows), allow(dead_code))]
 const RUN_NAME: &str = "Rig Doctor Globe";
 /// The flag the login entry starts the app with: the main window opens minimized, so signing in
 /// brings up the panel and nothing else.
@@ -299,7 +322,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         return if autostart()? { reg(&["delete", RUN_KEY, "/v", RUN_NAME, "/f"]).map(|_| ()) } else { Ok(()) };
     }
     if cfg!(debug_assertions) {
-        return Err("A dev build can't start with Windows. Use the installed app.".into());
+        return Err("A dev build can't start with Windows. Install the app first.".into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     match reg(&["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", &run_value(&exe.to_string_lossy()), "/f"])? {
@@ -308,33 +331,49 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     }
 }
 
-/// Terminal control: `--panel-autostart on | off | status`. Returns the process exit code.
-pub fn cli(args: &[String]) -> i32 {
-    #[cfg(windows)]
-    {
-        let done = match args.first().map(String::as_str) {
-            Some("on") => set_autostart(true).map(|_| "The panel now starts with Windows."),
-            Some("off") => set_autostart(false).map(|_| "The panel no longer starts with Windows."),
-            Some("status") | None => autostart().map(|on| if on { "Starts with Windows: on." } else { "Starts with Windows: off." }),
-            Some(_) => Err("Usage: --panel-autostart on | off | status".into()),
-        };
-        match done {
-            Ok(msg) => {
-                println!("{msg}");
-                0
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                1
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = args;
-        eprintln!("The mini-screen panel is Windows only.");
-        1
-    }
+/// What the app's Mini screen section shows.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// False where the panel isn't built: every OS but Windows.
+    pub supported: bool,
+    /// A small extra display is plugged in and the panel is on it.
+    pub display: bool,
+    /// Windows starts the app at sign-in.
+    pub autostart: bool,
+    /// False in a dev build, which can't be started at sign-in.
+    pub can_autostart: bool,
+}
+
+#[cfg(windows)]
+fn status(panel: &Panel) -> Result<Status, String> {
+    Ok(Status { supported: true, display: panel.active.load(std::sync::atomic::Ordering::Relaxed), autostart: autostart()?, can_autostart: !cfg!(debug_assertions) })
+}
+
+#[cfg(not(windows))]
+fn status(_: &Panel) -> Result<Status, String> {
+    Ok(Status::default())
+}
+
+#[tauri::command]
+pub async fn panel_status(app: AppHandle) -> Result<Status, String> {
+    use tauri::Manager;
+    let panel = app.state::<Arc<Panel>>().inner().clone();
+    crate::relay::blocking(move || status(&panel)).await
+}
+
+/// Turns starting with Windows on or off and answers with the state it is in afterwards.
+#[tauri::command]
+pub async fn panel_set_autostart(app: AppHandle, on: bool) -> Result<Status, String> {
+    use tauri::Manager;
+    let panel = app.state::<Arc<Panel>>().inner().clone();
+    crate::relay::blocking(move || {
+        #[cfg(windows)]
+        set_autostart(on)?;
+        #[cfg(not(windows))]
+        let _ = on;
+        status(&panel)
+    })
+    .await
 }
 
 /// Registers the panel's state and, on Windows, starts measuring and keeps the window on the mini
@@ -636,7 +675,7 @@ mod win {
         let mut games: HashSet<u32> = HashSet::new();
         let mut last_game: Option<(String, bool, Instant)> = None;
         let mut tick = 0u64;
-        let mut probe = Probe::default();
+        let mut probe = Probe::from_env();
         loop {
             let started = Instant::now();
             if !panel.active.load(Ordering::Relaxed) {
@@ -772,6 +811,9 @@ mod tests {
         }
         // Past the last anchor it starts over.
         assert_eq!(p.target(), [1, 1, 1, 1]);
+        // A custom list is used as given; an empty one means the built-in anchors.
+        assert_eq!(Probe::new(vec![[240, 0, 0, 1]]).target(), [240, 0, 0, 1]);
+        assert_eq!(Probe::new(vec![]), Probe::default());
     }
 
     #[test]

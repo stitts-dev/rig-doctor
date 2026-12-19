@@ -25,7 +25,7 @@ A game-traffic relay that proves its own value. Every match is measured direct v
 - Used on a gaming PC, often while a League client or match is running. The app must never steal focus or interrupt a game.
 - Relay: WireGuard to a Vultr Chicago server that forwards only Riot game-server ranges. Modes: Manual (On/Off) and Auto (decides from match logs, 10 ms bar).
 - Views: the globe with route cards, Relay control, Processes, Selected route, Relays, Journey, Routes, Hops, Proof drawer, Peak-hour log drawer.
-- Mini-screen panel (Windows): when a small extra display (800x480 class, not the primary) is plugged in, a second borderless window fills it. It shows the clock while nothing is being played and network and hardware numbers while a game has focus. It never takes focus, has no controls, and shows only measured numbers; a reading that is unavailable is a dash. Off by default at sign-in; `rig-doctor-globe.exe --panel-autostart on` (or `off`, `status`) makes the installed app start with Windows, minimized, so the panel is simply there.
+- Mini-screen panel (Windows): when a small extra display (800x480 class, not the primary) is plugged in, a second borderless window fills it. It shows the clock while nothing is being played and network and hardware numbers while a game has focus. It never takes focus, has no controls, and shows only measured numbers; a reading that is unavailable is a dash. The app's Mini screen section (shown once such a display is found) has its one setting, Start with Windows: the installed app then opens minimized at sign-in, so the panel is simply there. Off by default.
 
 ## Capabilities and Constraints
 
