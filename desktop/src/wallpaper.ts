@@ -20,7 +20,7 @@ const REFRESH_MS = 15_000;
 /** Most places drawn at once, busiest first. */
 const MAX_ARCS = 40;
 /** The busiest few far places keep the dashed arc with a packet running along it; the rest, and every place near this PC, are hairlines. */
-const LIVELY_ARCS = 3;
+const LIVELY_ARCS = 2;
 /** Around this PC, where every arc starts, only the busiest few places get an arc and a tower: the rest would pile up. They still count in their region's card. */
 const NEAR_HOME_KM = 1300;
 const NEAR_HOME_MAX = 3;

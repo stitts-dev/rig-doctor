@@ -68,13 +68,13 @@ interface Region {
 }
 
 const EARTH_KM = 6371;
-const TOWER_R = 0.3;
+const TOWER_R = 0.26;
 /** Places closer than this (degrees) share one tower, so a busy city region stays readable. */
 const TOWER_MERGE_DEG = 5;
 /** Towers drawn at most, busiest first. The rest still count in their region's card. */
 const TOWER_MAX = 6;
 /** Cables are left out this close (degrees) to this PC, where the towers and arcs already crowd. */
-const CABLE_CLEAR_DEG = 16;
+const CABLE_CLEAR_DEG = 26;
 const BEACON_R = 1.6;
 const BEACON_H = 3;
 const SAT_MS = 1000;
@@ -222,7 +222,7 @@ export class GlobeExtras {
     const tint: number[] = [];
     const edges: number[] = [];
     for (const s of towers.slice(0, TOWER_MAX)) {
-      const h = Math.min(9, 0.9 + 2.2 * Math.log2(1 + s.n));
+      const h = Math.min(6, 0.8 + 1.5 * Math.log2(1 + s.n));
       const base = this.hex(s.lat, s.lng, 0.0035, TOWER_R);
       const up = this.globe.world(s.lat, s.lng, 0).normalize().multiplyScalar(h);
       const top = base.map((p) => p.clone().add(up));
@@ -237,7 +237,7 @@ export class GlobeExtras {
       }
     }
     const mesh = new THREE.Mesh(this.buffer(faces, tint), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-    const lines = new THREE.LineSegments(this.buffer(edges), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 }));
+    const lines = new THREE.LineSegments(this.buffer(edges), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22 }));
     this.replace("towers", [mesh, lines]);
     this.redescribe();
   }
@@ -305,7 +305,7 @@ export class GlobeExtras {
         }
       }
     }
-    this.replace("cables", [new THREE.LineSegments(this.buffer(xyz), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.13 }))]);
+    this.replace("cables", [new THREE.LineSegments(this.buffer(xyz), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.09 }))]);
   }
 
   /** Orbits to follow. The first one named "ISS" gets a brighter dot and the line of its next lap. */
