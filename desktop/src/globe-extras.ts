@@ -66,7 +66,7 @@ interface Region {
 }
 
 const EARTH_KM = 6371;
-const TOWER_R = 0.45;
+const TOWER_R = 0.3;
 /** Places closer than this (degrees) share one tower, so a busy city region stays readable. */
 const TOWER_MERGE_DEG = 3;
 /** Cables are left out this close (degrees) to this PC, where the towers and arcs already crowd. */
@@ -233,7 +233,7 @@ export class GlobeExtras {
       }
     }
     const mesh = new THREE.Mesh(this.buffer(faces, tint), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-    const lines = new THREE.LineSegments(this.buffer(edges), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.36 }));
+    const lines = new THREE.LineSegments(this.buffer(edges), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 }));
     this.replace("towers", [mesh, lines]);
     this.redescribe();
   }
@@ -435,9 +435,9 @@ export class GlobeExtras {
     cap.scale.setScalar(1.0048);
     const line = merged(borders);
     // The outline twice: on the ground at full white, and lifted and faint, so the region reads as lit from under.
-    const edge = new THREE.LineSegments(line, new THREE.LineBasicMaterial({ color: 0xffffff }));
+    const edge = new THREE.LineSegments(line, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.65 }));
     edge.scale.setScalar(1.005);
-    const halo = new THREE.LineSegments(line, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 }));
+    const halo = new THREE.LineSegments(line, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16 }));
     halo.scale.setScalar(1.013);
     this.replace("regions", [cap, edge, halo]);
     this.card.innerHTML = this.describe(r);
