@@ -7,11 +7,47 @@
     <link rel="stylesheet" href="/src/style.css" />
     <style>
       #globe { position: fixed; inset: 0; }
+
+      /* The menu: out of sight until the pointer comes near its corner. */
+      .wp-menu { position: fixed; top: 20px; right: 24px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; opacity: 0; transition: opacity .35s; }
+      .wp-menu.near, .wp-menu.open, .wp-menu.hint { opacity: 1; }
+      .wp-handle { display: flex; align-items: center; gap: 8px; background: rgba(0, 0, 0, 0.7); border: 1px solid var(--line-2); border-radius: 3px; padding: 6px 10px; color: var(--ink-2); font: 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; cursor: pointer; transition: color .12s, border-color .12s; }
+      .wp-handle::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+      .wp-handle:hover, .wp-menu.open .wp-handle { color: var(--ink); border-color: var(--ink-3); }
+      .wp-panel { display: flex; flex-direction: column; min-width: 208px; padding: 6px; background: rgba(0, 0, 0, 0.86); border: 1px solid var(--line-2); border-radius: 4px; backdrop-filter: blur(8px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); }
+      .wp-panel[hidden] { display: none; }
+      .wp-panel .k { padding: 8px 8px 4px; font: 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); }
+      .wp-panel .note { padding: 6px 8px 4px 26px; font: 11px var(--sans); color: var(--ink-3); }
+      .wp-layers { display: flex; flex-direction: column; padding: 2px 0 4px 8px; }
+      .wp-layers[hidden] { display: none; }
+      .wp-panel [data-layers] { justify-content: space-between; }
+      .wp-panel .more::after { content: "+"; font: 12px var(--mono); color: var(--ink-3); }
+      .wp-panel [aria-expanded="true"] .more::after { content: "−"; }
+      .wp-panel .sep { height: 1px; margin: 6px 2px; background: var(--line-2); }
+      .wp-panel button { display: flex; align-items: center; gap: 9px; padding: 6px 8px; background: transparent; border: 0; border-radius: 3px; color: var(--ink-2); font: 12px var(--sans); text-align: left; cursor: pointer; transition: background .1s, color .1s; }
+      .wp-panel button:hover { background: #111111; color: var(--ink); }
+      .wp-panel .box { flex: none; width: 9px; height: 9px; border: 1px solid var(--ink-3); border-radius: 2px; }
+      .wp-panel button[aria-checked="true"] { color: var(--ink); }
+      .wp-panel button[aria-checked="true"] .box { background: var(--ink); border-color: var(--ink); }
+
+      /* What the lit region has to do with this PC. Bottom left, clear of the taskbar. */
+      .wp-region { position: fixed; left: 28px; bottom: 96px; z-index: 4; min-width: 220px; max-width: 380px; padding: 10px 12px 11px; background: rgba(0, 0, 0, 0.82); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .18s, transform .18s; }
+      .wp-region.on { opacity: 1; transform: none; }
+      .wp-region .k { font: 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
+      .wp-region .t { margin: 1px 0 6px; font: 600 15px var(--sans); color: var(--ink); }
+      .wp-region .h { margin-top: 4px; font: 11.5px var(--sans); color: var(--ink-2); }
+      .wp-region .r { display: flex; justify-content: space-between; gap: 16px; font: 12px var(--sans); color: var(--ink); white-space: nowrap; }
+      .wp-region .r .m { font: 11px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+      @media (prefers-reduced-motion: reduce) { .wp-menu, .wp-region { transition: none; } }
     </style>
   </head>
   <body>
-    <!-- The desktop wallpaper: the globe and this PC's live connections, nothing else. -->
+    <!-- The desktop wallpaper: the globe, this PC's live connections, and a menu for its layers. -->
     <div id="globe"></div>
+    <div id="menu" class="wp-menu">
+      <button class="wp-handle" type="button" data-handle aria-expanded="false" aria-controls="menu-panel">Rig Doctor</button>
+      <div class="wp-panel" id="menu-panel" data-panel hidden></div>
+    </div>
     <script type="module" src="/src/wallpaper.ts"></script>
   </body>
 </html>

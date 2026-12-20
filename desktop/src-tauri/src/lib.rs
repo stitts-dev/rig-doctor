@@ -868,7 +868,9 @@ pub fn run() {
             wallpaper::wallpaper_status,
             wallpaper::wallpaper_set,
             wallpaper::wallpaper_active,
-            wallpaper::wallpaper_fit
+            wallpaper::wallpaper_fit,
+            wallpaper::wallpaper_open_app,
+            wallpaper::wallpaper_satellites
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

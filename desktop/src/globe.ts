@@ -116,7 +116,7 @@ const terrOf = (d: object): Territory => (d as TerritoryFeature).terr;
 // globe.gl tests the pointer against the scene 20 times a second. The globe spheres (32k
 // triangles) and the atmosphere shell were 3.2 of the 5 ms a check took: the atmosphere never
 // answers hover, and a sphere hit only needs the ray-sphere maths, not every triangle.
-const NO_HOVER = 1;
+export const NO_HOVER = 1;
 const hitSphere = new THREE.Sphere();
 const hitPoint = new THREE.Vector3();
 function sphereRaycast(this: THREE.Mesh, rc: THREE.Raycaster, hits: THREE.Intersection[]): void {
@@ -548,6 +548,11 @@ export class RouteGlobe {
     this.pulseHome();
   }
 
+  /** The globe.gl instance, for layers kept outside this file (globe-extras.ts). */
+  get gl(): GlobeInstance {
+    return this.g;
+  }
+
   async loadLand(url: string): Promise<void> {
     const res = await fetch(url);
     const geo = (await res.json()) as { features: { geometry: LandGeometry }[] };
@@ -690,7 +695,7 @@ export class RouteGlobe {
   }
 
   /** Where three-globe puts a lat/lng/altitude in world space. */
-  private world(lat: number, lng: number, alt: number): THREE.Vector3 {
+  world(lat: number, lng: number, alt: number): THREE.Vector3 {
     const r = this.g.getGlobeRadius() * (1 + alt);
     const phi = ((90 - lat) * Math.PI) / 180;
     const theta = ((90 - lng) * Math.PI) / 180;
