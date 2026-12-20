@@ -75,6 +75,8 @@ const TOWER_MERGE_DEG = 5;
 const TOWER_MAX = 6;
 /** Cables are left out this close (degrees) to this PC, where the towers and arcs already crowd. */
 const CABLE_CLEAR_DEG = 26;
+/** Round this PC, where arcs and towers already meet, the other marks are drawn at their quietest. */
+const CALM_DEG = 12;
 const BEACON_R = 1.6;
 const BEACON_H = 3;
 const SAT_MS = 1000;
@@ -242,16 +244,18 @@ export class GlobeExtras {
     this.redescribe();
   }
 
-  setHistory(stamps: Stamp[]): void {
+  setHistory(stamps: Stamp[], calm?: { lat: number; lng: number }): void {
     this.stamps = stamps;
+    const hub = calm && this.globe.world(calm.lat, calm.lng, 0);
     const fill: number[] = [];
     const edges: number[] = [];
     for (const s of stamps) {
-      const ring = this.hex(s.lat, s.lng, 0.0042, Math.min(1.6, 0.6 + 0.3 * Math.log2(1 + s.n)));
+      const near = !!hub && hub.angleTo(this.globe.world(s.lat, s.lng, 0)) < (CALM_DEG * Math.PI) / 180;
+      const ring = this.hex(s.lat, s.lng, 0.0042, near ? 0.5 : Math.min(1.6, 0.6 + 0.3 * Math.log2(1 + s.n)));
       const mid = this.globe.world(s.lat, s.lng, 0.0042);
       for (let i = 0; i < 6; i++) {
         const j = (i + 1) % 6;
-        for (const p of [mid, ring[i], ring[j]]) fill.push(p.x, p.y, p.z);
+        if (!near) for (const p of [mid, ring[i], ring[j]]) fill.push(p.x, p.y, p.z);
         for (const p of [ring[i], ring[j]]) edges.push(p.x, p.y, p.z);
       }
     }
@@ -261,8 +265,9 @@ export class GlobeExtras {
     this.redescribe();
   }
 
-  setBeacons(beacons: Beacon[]): void {
+  setBeacons(beacons: Beacon[], calm?: { lat: number; lng: number }): void {
     this.beacons = beacons;
+    const hub = calm && this.globe.world(calm.lat, calm.lng, 0);
     const quads: number[] = [];
     const uvs: number[] = [];
     const pins: number[] = [];
@@ -270,7 +275,9 @@ export class GlobeExtras {
       const c = this.globe.world(b.lat, b.lng, 0.005);
       const { east, north } = this.frame(c);
       const corner = (x: number, y: number) => c.clone().addScaledVector(east, x * BEACON_R).addScaledVector(north, y * BEACON_R);
-      for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+      // The pulsing ring is for sites that stand alone; near this PC the pin is enough.
+      const near = !!hub && hub.angleTo(c) < (CALM_DEG * Math.PI) / 180;
+      for (const [x, y] of near ? [] : [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
         const p = corner(x, y);
         quads.push(p.x, p.y, p.z);
         uvs.push(x, y);

@@ -23,7 +23,7 @@ const MAX_ARCS = 40;
 const LIVELY_ARCS = 2;
 /** Around this PC, where every arc starts, only the busiest few places get an arc and a tower: the rest would pile up. They still count in their region's card. */
 const NEAR_HOME_KM = 1300;
-const NEAR_HOME_MAX = 3;
+const NEAR_HOME_MAX = 2;
 /** How often the passport and the relays are read again: they change when a trace finishes. */
 const HISTORY_MS = 10 * 60_000;
 /** How often the satellites' orbits are asked for. The backend keeps them a day. */
@@ -200,12 +200,12 @@ async function refreshSlow(): Promise<void> {
     historyAt = now;
     try {
       const [passport, config] = await Promise.all([invoke<Passport>("passport_read"), invoke<Config>("read_config")]);
-      extras.setHistory(passport.cities.map((c) => ({ lat: c.lat, lng: c.lng, n: c.n, title: c.place })));
+      extras.setHistory(passport.cities.map((c) => ({ lat: c.lat, lng: c.lng, n: c.n, title: c.place })), home ?? undefined);
       // The game's public sites (reference points, not measured here), then what this PC's own traces found.
       const beacons: Beacon[] = LANDMARKS.map((l) => ({ lat: l.lat, lng: l.lng, kind: "Game network (reference)", title: l.place }));
       for (const r of passport.riot) beacons.push({ lat: r.lat, lng: r.lng, kind: "Game network entry (traced)", title: r.place });
       for (const r of config.relays) if (r.lat != null && r.lng != null) beacons.push({ lat: r.lat, lng: r.lng, kind: "Relay", title: r.name });
-      extras.setBeacons(beacons);
+      extras.setBeacons(beacons, home ?? undefined);
     } catch {
       // Not read this time. What is drawn stays; it is asked for again in a while.
     }
