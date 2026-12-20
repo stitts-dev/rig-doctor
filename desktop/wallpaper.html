@@ -27,16 +27,16 @@
       .wp-panel button:hover { background: #111111; color: var(--ink); }
       .wp-panel .box { flex: none; width: 9px; height: 9px; border: 1px solid var(--ink-3); border-radius: 2px; }
       .wp-panel button[aria-checked="true"] { color: var(--ink); }
-      .wp-panel button[aria-checked="true"] .box { background: var(--ink); border-color: var(--ink); }
+      .wp-panel button[aria-checked="true"] .box { background: var(--ink-3); border-color: var(--ink-3); }
 
       /* What the lit region has to do with this PC. Bottom left, clear of the taskbar. */
-      .wp-region { position: fixed; left: 28px; bottom: 96px; z-index: 4; min-width: 220px; max-width: 380px; padding: 10px 12px 11px; background: rgba(0, 0, 0, 0.82); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .18s, transform .18s; }
+      .wp-region { position: fixed; left: 28px; bottom: 96px; z-index: 4; min-width: 240px; max-width: 440px; padding: 10px 12px 11px; background: rgba(0, 0, 0, 0.82); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .18s, transform .18s; }
       .wp-region.on { opacity: 1; transform: none; }
       .wp-region .k { font: 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
-      .wp-region .t { margin: 1px 0 6px; font: 600 15px var(--sans); color: var(--ink); }
-      .wp-region .h { margin-top: 4px; font: 11.5px var(--sans); color: var(--ink-2); }
-      .wp-region .r { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: 12px; font: 12px var(--sans); color: var(--ink); white-space: nowrap; }
-      .wp-region .r .m { font: 11px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+      .wp-region .t { margin: 1px 0 6px; font: 600 16px var(--sans); color: var(--ink); }
+      .wp-region .h { margin-top: 4px; font: 12.5px var(--sans); color: var(--ink-2); }
+      .wp-region .r { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: baseline; gap: 12px; font: 13px var(--sans); color: var(--ink); white-space: nowrap; }
+      .wp-region .r .m { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
       @media (prefers-reduced-motion: reduce) { .wp-menu, .wp-region { transition: none; } }
     </style>
   </head>

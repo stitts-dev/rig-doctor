@@ -108,7 +108,7 @@ async function refresh(): Promise<void> {
     }
     const busiest = [...spots.values()].sort((a, b) => b.n - a.n).slice(0, MAX_ARCS);
     const place = (g: Geo): string => [g.city, g.country].filter(Boolean).join(", ") || g.query;
-    extras.setTowers(busiest.map(({ g, procs, n }): Spot => ({ lat: g.lat!, lng: g.lon!, n, title: g.city || g.query, sub: [...procs].slice(0, 3).join(", ") })));
+    extras.setTowers(busiest.map(({ g, procs, n }): Spot => ({ lat: g.lat!, lng: g.lon!, n, title: g.city || g.query, sub: [...procs].slice(0, 2).join(", ") })));
     const game = conns.find((c) => /league of legends|riot/i.test(c.process) && !isPrivateIp(c.remote_ip));
     routeTarget = game?.remote_ip ?? busiest.map((b) => b.g.query).find((ip) => !isPrivateIp(ip)) ?? null;
     liveArcs = busiest.map(({ g, procs }, i) => ({
