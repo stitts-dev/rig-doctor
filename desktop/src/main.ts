@@ -1,6 +1,8 @@
 import { createBackend, type Backend } from "./backend";
 import { mountBilling, type BillingUi } from "./billing";
 import { mountMiniScreen } from "./miniscreen";
+import { mountWallpaperMode } from "./wallpapermode";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { mountUpdate } from "./update";
 import { mountTitlebar } from "./titlebar";
 import { mountDock, openLeftPanel, openLeftUnlessChosen } from "./dock";
@@ -134,6 +136,22 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 let api: Backend;
 
 const globe = new RouteGlobe($("globe"));
+
+/**
+ * Stops the globe drawing while the window is minimized. A minimized window still gets every
+ * frame, so without this the app started with Windows would draw all day behind a game.
+ */
+function pauseWhileMinimized(): void {
+  if (!("__TAURI_INTERNALS__" in window)) return;
+  const win = getCurrentWindow();
+  const sync = async (): Promise<void> => globe.setPaused(await win.isMinimized());
+  // The window can report its old state for a moment while it is still changing size.
+  void win.onResized(() => {
+    void sync();
+    setTimeout(() => void sync(), 200);
+  });
+  void sync();
+}
 
 // Well-known ports, so a destination row says what it is for.
 const SERVICE: Record<number, string> = { 443: "tls", 80: "http", 53: "dns", 853: "dns", 123: "ntp", 3478: "stun", 5223: "push", 5222: "xmpp", 2099: "chat", 7330: "game", 8393: "riot", 8394: "riot", 41641: "wireguard", 51820: "wireguard", 1194: "vpn", 27015: "steam", 27036: "steam", 3074: "xbox", 1935: "rtmp", 5060: "sip", 22: "ssh", 25: "smtp", 993: "imap" };
@@ -2845,8 +2863,10 @@ async function boot(): Promise<void> {
   // billing there is no refund to decide, so the card stays out of the Relay section.
   billingUi = mountBilling(api, document.getElementById("billing")!, { monthCard });
   mountMiniScreen(api, document.getElementById("miniScreen")!);
+  mountWallpaperMode(api, document.getElementById("wallpaperMode")!);
   mountUpdate(api, document.getElementById("update")!);
   mountTitlebar(document.getElementById("top")!, document.getElementById("winControls")!);
+  pauseWhileMinimized();
   setStatus("loading land");
   await globe.loadLand("/countries.geojson").catch(() => setStatus("land data missing"));
   await loadConfig();

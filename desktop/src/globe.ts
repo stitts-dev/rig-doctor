@@ -472,6 +472,7 @@ export class RouteGlobe {
   /** A live or replayed match's packet, which takes the lanes over from the race, and when it left. */
   private pulse: LanePulse | null = null;
   private pulseT0 = 0;
+  private paused = false;
 
   constructor(private el: HTMLElement) {
     const reduce = reduceMotion();
@@ -665,6 +666,17 @@ export class RouteGlobe {
     this.g.pointOfView(pov, reduceMotion() ? 0 : 900);
     // The tilt puts the route above the middle of the window; move the picture down to bring it back.
     this.centreOn(pov, lat, lng, reduceMotion() ? 0 : 900);
+  }
+
+  /** Stops every bit of drawing (the wallpaper while a window covers it), or starts it again. */
+  setPaused(paused: boolean): void {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    if (paused) this.g.pauseAnimation();
+    else {
+      this.g.resumeAnimation();
+      this.pulseHome();
+    }
   }
 
   toggleSpin(): boolean {
@@ -1062,6 +1074,7 @@ export class RouteGlobe {
    */
   private pulseHome(): void {
     const tick = (t: number) => {
+      if (this.paused) return;
       if (!this.hoverTuned) this.tuneHover();
       this.onCamera();
       this.positionCards();
