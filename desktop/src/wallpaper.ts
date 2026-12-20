@@ -12,13 +12,14 @@ import { GlobeExtras, LAYERS, type Beacon, type Layer, type Spot, type Tle } fro
 import { LANDMARKS } from "./landmarks";
 import type { Passport } from "./passport";
 import { haversineKm, isPrivateIp, placeFromRdns, plausibleForRtt } from "./geo";
+import { town } from "./route";
 import type { Config, Conn, DoneEvent, Geo, HopEvent, RdnsEvent } from "./types";
 
 /** How often the connections are read while the desktop is showing. */
 const REFRESH_MS = 15_000;
 /** Most places drawn at once, busiest first. */
 const MAX_ARCS = 40;
-/** The busiest few places keep the dashed arc with a packet running along it; the rest are hairlines. */
+/** The busiest few far places keep the dashed arc with a packet running along it; the rest, and every place near this PC, are hairlines. */
 const LIVELY_ARCS = 3;
 /** Around this PC, where every arc starts, only the busiest few places get an arc and a tower: the rest would pile up. They still count in their region's card. */
 const NEAR_HOME_KM = 1300;
@@ -113,10 +114,11 @@ async function refresh(): Promise<void> {
     const place = (g: Geo): string => [g.city, g.country].filter(Boolean).join(", ") || g.query;
     let near = 0;
     const drawn = new Set(busiest.filter(({ g }) => haversineKm(home!.lat, home!.lng, g.lat!, g.lon!) > NEAR_HOME_KM || near++ < NEAR_HOME_MAX));
-    extras.setTowers(busiest.map((b): Spot => ({ lat: b.g.lat!, lng: b.g.lon!, n: b.n, title: b.g.city || b.g.query, sub: [...b.procs].slice(0, 2).join(", "), hidden: !drawn.has(b) })));
+    extras.setTowers(busiest.map((b): Spot => ({ lat: b.g.lat!, lng: b.g.lon!, n: b.n, title: b.g.city ? town(b.g.city) : b.g.query, sub: [...b.procs].slice(0, 2).join(", "), hidden: !drawn.has(b) })));
     const game = conns.find((c) => /league of legends|riot/i.test(c.process) && !isPrivateIp(c.remote_ip));
     routeTarget = game?.remote_ip ?? busiest.map((b) => b.g.query).find((ip) => !isPrivateIp(ip)) ?? null;
-    liveArcs = busiest.filter((b) => drawn.has(b)).map(({ g, procs }, i) => ({
+    let lively = 0;
+    liveArcs = busiest.filter((b) => drawn.has(b)).map(({ g, procs }) => ({
         sLat: home!.lat,
         sLng: home!.lng,
         eLat: g.lat!,
@@ -124,7 +126,7 @@ async function refresh(): Promise<void> {
         color: "#8a8a8a",
         stroke: 0,
         alt: 0,
-        dash: i < LIVELY_ARCS,
+        dash: haversineKm(home!.lat, home!.lng, g.lat!, g.lon!) > NEAR_HOME_KM && lively++ < LIVELY_ARCS,
         label: `<b>${esc(place(g))}</b><br><span class="m">${esc([...procs].slice(0, 4).join(", "))}</span>`,
       }));
     draw();

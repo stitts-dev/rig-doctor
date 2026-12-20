@@ -36,7 +36,8 @@
       .wp-region .t { margin: 1px 0 6px; font: 600 16px var(--sans); color: var(--ink); }
       .wp-region .h { margin-top: 4px; font: 12.5px var(--sans); color: var(--ink-2); }
       .wp-region .r { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: baseline; gap: 12px; font: 13px var(--sans); color: var(--ink); white-space: nowrap; }
-      .wp-region .r .m { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+      .wp-region .r span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .wp-region .r .m { font: 12px var(--mono); color: var(--ink-3); }
       @media (prefers-reduced-motion: reduce) { .wp-menu, .wp-region { transition: none; } }
     </style>
   </head>
