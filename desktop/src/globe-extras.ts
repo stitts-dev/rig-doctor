@@ -68,11 +68,13 @@ interface Region {
 const EARTH_KM = 6371;
 const TOWER_R = 0.3;
 /** Places closer than this (degrees) share one tower, so a busy city region stays readable. */
-const TOWER_MERGE_DEG = 3;
+const TOWER_MERGE_DEG = 5;
+/** Towers drawn at most, busiest first. The rest still count in their region's card. */
+const TOWER_MAX = 6;
 /** Cables are left out this close (degrees) to this PC, where the towers and arcs already crowd. */
 const CABLE_CLEAR_DEG = 16;
-const BEACON_R = 2.4;
-const BEACON_H = 4.5;
+const BEACON_R = 1.6;
+const BEACON_H = 3;
 const SAT_MS = 1000;
 const SUN_MS = 60_000;
 /** The pointer is tested against the land this often: the globe turns under a still pointer. */
@@ -217,7 +219,7 @@ export class GlobeExtras {
     const faces: number[] = [];
     const tint: number[] = [];
     const edges: number[] = [];
-    for (const s of towers) {
+    for (const s of towers.slice(0, TOWER_MAX)) {
       const h = Math.min(9, 0.9 + 2.2 * Math.log2(1 + s.n));
       const base = this.hex(s.lat, s.lng, 0.0035, TOWER_R);
       const up = this.globe.world(s.lat, s.lng, 0).normalize().multiplyScalar(h);
@@ -243,7 +245,7 @@ export class GlobeExtras {
     const fill: number[] = [];
     const edges: number[] = [];
     for (const s of stamps) {
-      const ring = this.hex(s.lat, s.lng, 0.0042, Math.min(2.6, 0.8 + 0.45 * Math.log2(1 + s.n)));
+      const ring = this.hex(s.lat, s.lng, 0.0042, Math.min(1.6, 0.6 + 0.3 * Math.log2(1 + s.n)));
       const mid = this.globe.world(s.lat, s.lng, 0.0042);
       for (let i = 0; i < 6; i++) {
         const j = (i + 1) % 6;
@@ -251,8 +253,8 @@ export class GlobeExtras {
         for (const p of [ring[i], ring[j]]) edges.push(p.x, p.y, p.z);
       }
     }
-    const mesh = new THREE.Mesh(this.buffer(fill), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false }));
-    const lines = new THREE.LineSegments(this.buffer(edges), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32 }));
+    const mesh = new THREE.Mesh(this.buffer(fill), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.025, side: THREE.DoubleSide, depthWrite: false }));
+    const lines = new THREE.LineSegments(this.buffer(edges), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 }));
     this.replace("history", [mesh, lines]);
     this.redescribe();
   }

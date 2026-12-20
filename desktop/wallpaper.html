@@ -17,7 +17,6 @@
       .wp-panel { display: flex; flex-direction: column; min-width: 208px; padding: 6px; background: rgba(0, 0, 0, 0.86); border: 1px solid var(--line-2); border-radius: 4px; backdrop-filter: blur(8px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); }
       .wp-panel[hidden] { display: none; }
       .wp-panel .k { padding: 8px 8px 4px; font: 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); }
-      .wp-panel .note { padding: 6px 8px 4px 26px; font: 11px var(--sans); color: var(--ink-3); }
       .wp-layers { display: flex; flex-direction: column; padding: 2px 0 4px 8px; }
       .wp-layers[hidden] { display: none; }
       .wp-panel [data-layers] { justify-content: space-between; }
@@ -36,7 +35,7 @@
       .wp-region .k { font: 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
       .wp-region .t { margin: 1px 0 6px; font: 600 15px var(--sans); color: var(--ink); }
       .wp-region .h { margin-top: 4px; font: 11.5px var(--sans); color: var(--ink-2); }
-      .wp-region .r { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font: 12px var(--sans); color: var(--ink); white-space: nowrap; }
+      .wp-region .r { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: 12px; font: 12px var(--sans); color: var(--ink); white-space: nowrap; }
       .wp-region .r .m { font: 11px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
       @media (prefers-reduced-motion: reduce) { .wp-menu, .wp-region { transition: none; } }
     </style>

@@ -18,6 +18,8 @@ import type { Config, Conn, DoneEvent, Geo, HopEvent, RdnsEvent } from "./types"
 const REFRESH_MS = 15_000;
 /** Most places drawn at once, busiest first. */
 const MAX_ARCS = 40;
+/** The busiest few places keep the dashed arc with a packet running along it; the rest are hairlines. */
+const LIVELY_ARCS = 3;
 /** How often the passport and the relays are read again: they change when a trace finishes. */
 const HISTORY_MS = 10 * 60_000;
 /** How often the satellites' orbits are asked for. The backend keeps them a day. */
@@ -109,7 +111,7 @@ async function refresh(): Promise<void> {
     extras.setTowers(busiest.map(({ g, procs, n }): Spot => ({ lat: g.lat!, lng: g.lon!, n, title: g.city || g.query, sub: [...procs].slice(0, 3).join(", ") })));
     const game = conns.find((c) => /league of legends|riot/i.test(c.process) && !isPrivateIp(c.remote_ip));
     routeTarget = game?.remote_ip ?? busiest.map((b) => b.g.query).find((ip) => !isPrivateIp(ip)) ?? null;
-    liveArcs = busiest.map(({ g, procs }) => ({
+    liveArcs = busiest.map(({ g, procs }, i) => ({
         sLat: home!.lat,
         sLng: home!.lng,
         eLat: g.lat!,
@@ -117,7 +119,7 @@ async function refresh(): Promise<void> {
         color: "#8a8a8a",
         stroke: 0,
         alt: 0,
-        dash: true,
+        dash: i < LIVELY_ARCS,
         label: `<b>${esc(place(g))}</b><br><span class="m">${esc([...procs].slice(0, 4).join(", "))}</span>`,
       }));
     draw();
@@ -272,13 +274,14 @@ function mountMenu(): void {
     <button type="button" data-layers aria-expanded="false">Layers<span class="more"></span></button>
     <div class="wp-layers" data-layer-list hidden>
       ${SWITCHES.map((l) => row(`data-layer="${l}"`, LAYER_NAMES[l], prefs[l])).join("")}
-      <div class="note">Cables © OpenStreetMap contributors</div>
     </div>
     ${row("data-spin", "Turn slowly", prefs.spin)}
     ${row("data-home", "Back to this PC")}
     <div class="sep"></div>
     ${row("data-open", "Open Rig Doctor")}
     ${row("data-off", "Turn wallpaper off")}`;
+  // The licence asks that the cables' source is named: on the switch itself, and in the README.
+  panel.querySelector<HTMLElement>('[data-layer="cables"]')!.title = "Cable data © OpenStreetMap contributors";
   handle.addEventListener("click", () => openPanel(panel.hidden));
   document.getElementById("globe")!.addEventListener("mousedown", () => openPanel(false));
   window.addEventListener("mousemove", (e) => menu.classList.toggle("near", Math.hypot(window.innerWidth - e.clientX, e.clientY) < MENU_NEAR));
