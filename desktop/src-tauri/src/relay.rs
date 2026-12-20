@@ -510,7 +510,7 @@ pub(crate) fn game_warning(dir: &Path) -> Option<String> {
 }
 
 /// The picked game and what it is doing, when a route change could drop it.
-fn game_busy(dir: &Path) -> Option<(String, &'static str)> {
+pub(crate) fn game_busy(dir: &Path) -> Option<(String, &'static str)> {
     let game = game_name(dir);
     if game_running(&game).is_some() {
         return Some((game, "in a game"));

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rig Doctor Panel</title>
+    <link rel="stylesheet" href="/src/panel.css" />
+  </head>
+  <body>
+    <!-- The mini-screen panel. Laid out on an 800x480 stage and scaled to whatever display it is on. -->
+    <main id="stage" data-page="clock">
+      <header id="head">
+        <span class="label" id="ctx">Desktop</span>
+        <span id="clock" class="clock"></span>
+      </header>
+
+      <section class="page" id="page-clock" aria-hidden="false">
+        <div class="time" id="time"></div>
+        <div class="strip">
+          <div class="cell"><span class="label">Internet</span><b id="idlePing">–</b></div>
+          <div class="cell"><span class="label">GPU</span><b id="idleGpu">–</b></div>
+          <div class="cell"><span class="label">CPU</span><b id="idleCpu">–</b></div>
+          <div class="cell"><span class="label">RAM</span><b id="idleRam">–</b></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-net" aria-hidden="true">
+        <div class="label" id="netLabel">Internet ping</div>
+        <div class="big"><span id="netMs">–</span><small id="netUnit">ms</small></div>
+        <svg id="spark" viewBox="0 0 740 96" preserveAspectRatio="none" aria-hidden="true">
+          <path id="sparkLine" />
+          <path id="sparkLost" />
+        </svg>
+        <div class="row">
+          <div class="cell"><span class="label">Loss</span><b id="netLoss">–</b></div>
+          <div class="cell"><span class="label">Jitter</span><b id="netJitter">–</b></div>
+          <div class="cell"><span class="label" id="netExtraLabel">Down</span><b id="netExtra">–</b></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-sys" aria-hidden="true">
+        <div class="meter" id="gpuMeter">
+          <div class="label meter-head"><span>GPU</span><b id="gpuText">–</b></div>
+          <div class="bar"><i id="gpuBar"></i></div>
+        </div>
+        <div class="meter">
+          <div class="label meter-head"><span>CPU load</span><b id="cpuText">–</b></div>
+          <div class="bar"><i id="cpuBar"></i></div>
+        </div>
+        <div class="row">
+          <div class="cell"><span class="label">VRAM</span><b id="vram">–</b></div>
+          <div class="cell"><span class="label">RAM</span><b id="ram">–</b></div>
+        </div>
+      </section>
+
+      <footer id="foot">
+        <div id="dots"></div>
+        <span class="label" id="note"></span>
+      </footer>
+    </main>
+    <script type="module" src="/src/panel.ts"></script>
+  </body>
+</html>

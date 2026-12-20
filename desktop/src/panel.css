@@ -1,0 +1,69 @@
+/* Mini-screen panel. Same palette as the app: black ground, white ink, greys, no colour.
+   Sizes are for an 800x480 stage; panel.ts scales the stage to the display. */
+:root {
+  --ink: #f4f4f4;
+  --ink-3: #7a7a7a;
+  --ink-4: #2a2a2a;
+  --line: #222222;
+  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #000; overflow: hidden; cursor: none; user-select: none; }
+body { color: var(--ink); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+#stage { position: fixed; left: 50%; top: 50%; width: 800px; height: 480px; transform: translate(-50%, -50%); background: #000; }
+.label { color: var(--ink-3); font-size: 18px; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; }
+b { font-weight: 700; }
+
+/* Header: what has focus on the left, the time on the right. On the clock page the time moves to
+   the middle of the screen, so the header clock is hidden there. */
+#head { position: absolute; inset: 20px 30px auto; height: 78px; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
+#ctx { overflow: hidden; text-overflow: ellipsis; padding-bottom: 8px; min-width: 0; }
+.clock { font-size: 76px; font-weight: 700; line-height: 1; white-space: nowrap; transition: opacity 0.3s; }
+.clock small, .time small { font-size: 0.35em; font-weight: 400; color: var(--ink-3); margin-left: 0.2em; }
+#stage[data-page="clock"] #head .clock { opacity: 0; }
+#stage[data-page="clock"] #head { align-items: flex-start; }
+
+/* Pages are stacked and cross-fade, so nothing jumps when the panel moves on. */
+.page { position: absolute; inset: 112px 30px 44px; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; transition: opacity 0.35s; pointer-events: none; }
+#stage[data-page="clock"] #page-clock,
+#stage[data-page="net"] #page-net,
+#stage[data-page="sys"] #page-sys { opacity: 1; }
+
+#page-clock { inset: 60px 30px 44px; }
+.time { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 200px; font-weight: 700; line-height: 1; letter-spacing: -0.04em; }
+.strip, .row { display: flex; gap: 14px; }
+.strip { border-top: 1px solid var(--line); padding-top: 14px; }
+.cell { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cell b { font-size: 34px; line-height: 1.15; white-space: nowrap; }
+.cell b small { font-size: 0.55em; font-weight: 400; color: var(--ink-3); margin-left: 0.25em; }
+
+.big { font-size: 128px; font-weight: 700; line-height: 1; letter-spacing: -0.03em; white-space: nowrap; }
+.big small { font-size: 0.32em; font-weight: 400; color: var(--ink-3); margin-left: 0.3em; letter-spacing: 0; }
+.big.word { font-size: 96px; letter-spacing: 0.02em; }
+#spark { width: 100%; height: 96px; display: block; }
+#sparkLine { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+#sparkLost { fill: none; stroke: var(--ink-3); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+
+/* The reading sits beside the label, not on the bar, so it reads the same at any fill. */
+.meter-head { display: flex; justify-content: space-between; align-items: baseline; }
+.meter-head b { color: var(--ink); font-size: 32px; letter-spacing: 0; text-transform: none; line-height: 1; }
+.bar { position: relative; height: 46px; margin-top: 10px; background: var(--ink-4); overflow: hidden; }
+.bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ink-3); transition: width 0.8s ease, background 0.4s; }
+.bar.hot i { background: var(--ink); }
+.meter.off .bar { visibility: hidden; height: 0; margin: 0; }
+
+#foot { position: absolute; inset: auto 30px 12px; height: 20px; display: flex; justify-content: space-between; align-items: center; }
+#dots { display: flex; gap: 6px; }
+#dots i { width: 8px; height: 8px; background: var(--ink-4); transition: background 0.3s; }
+#dots i.on { background: var(--ink); }
+#note { font-size: 13px; }
+
+/* Numbers that are no longer being refreshed go grey; the clock keeps its own time. */
+#stage.stale .page b, #stage.stale .big, #stage.stale #spark, #stage.stale .bar { opacity: 0.35; }
+.meter.off .meter-head b { color: var(--ink-3); font-weight: 400; font-size: 18px; letter-spacing: 0.14em; text-transform: uppercase; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page, .clock, .bar i, #dots i { transition: none; }
+}

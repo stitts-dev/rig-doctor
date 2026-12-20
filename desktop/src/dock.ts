@@ -14,6 +14,29 @@ function load(): Record<Side, boolean> {
   }
 }
 
+/** Whether the user has ever opened or closed a panel themselves. */
+function chosen(): boolean {
+  try {
+    return localStorage.getItem(KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+let openLeft: (() => void) | null = null;
+
+/** Opens the left panel, unless the user has already decided how they want the panels. Used on a
+ * first run with no relay, so the way to join one is on screen. Not remembered: once a relay
+ * exists the panel goes back to starting closed. */
+export function openLeftUnlessChosen(): void {
+  if (!chosen()) openLeft?.();
+}
+
+/** Opens the left panel because the user asked for something that lives in it. */
+export function openLeftPanel(): void {
+  openLeft?.();
+}
+
 function save(s: Record<Side, boolean>): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
@@ -51,5 +74,10 @@ export function mountDock(): void {
     apply();
     save(open);
   });
+  openLeft = () => {
+    if (open.left) return;
+    open.left = true;
+    apply();
+  };
   apply();
 }

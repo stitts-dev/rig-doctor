@@ -7,6 +7,7 @@ on:
     paths:
       - 'desktop/**'
       - 'scripts/desktop-version.mjs'
+      - 'scripts/updater-manifest.mjs'
       - '.github/workflows/desktop-release.yml'
 
 permissions:
@@ -64,8 +65,40 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      # Installed copies update themselves from the release (src-tauri/src/update.rs) and refuse
+      # any installer not signed with this key. Tag pushes must sign: a release without its update
+      # manifest would leave every installed copy stuck on the old version without saying so.
+      # Pull requests, and manual runs without the secret, build installers with no update files.
+      - name: Sign updates?
+        id: sign
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          IS_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+              d="EOF_$RANDOM$RANDOM"
+              printf '%s<<%s\n%s\n%s\n' "$v" "$d" "${!v}" "$d" >> "$GITHUB_ENV"
+            done
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$IS_TAG" = true ]; then
+            echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is not set, so this release could not carry updates."
+            exit 1
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Building without update files (pull request, or TAURI_SIGNING_PRIVATE_KEY secret not set)."
+          fi
+
       - name: Build installers
-        run: pnpm tauri build --bundles msi,nsis
+        shell: bash
+        run: pnpm tauri build --bundles msi,nsis ${{ steps.sign.outputs.signed == 'true' && '--config src-tauri/tauri.updater.conf.json' || '' }}
+
+      - name: Write the update manifest
+        if: steps.sign.outputs.signed == 'true'
+        working-directory: .
+        run: node scripts/updater-manifest.mjs desktop/src-tauri/target/release/bundle
 
       - name: Check both installers exist
         shell: pwsh
@@ -81,6 +114,7 @@ jobs:
           path: |
             desktop/src-tauri/target/release/bundle/msi/*.msi
             desktop/src-tauri/target/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/release/bundle/latest.json
           if-no-files-found: error
 
   # Signs with a Developer ID and notarizes on tag pushes and manual runs once the six APPLE_*
@@ -228,3 +262,4 @@ jobs:
             installers/**/*.msi
             installers/**/*.exe
             installers/**/*.dmg
+            installers/**/latest.json

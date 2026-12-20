@@ -45,11 +45,36 @@ button, input { font: inherit; color: inherit; }
 .brand .sep { width: 1px; height: 12px; background: var(--line-2); align-self: center; }
 .brand .sub { font-family: var(--mono); font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); }
 .live { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--ink-2); letter-spacing: 0.03em; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.live .path { flex: none; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 3px; color: var(--ink-2); margin-right: 6px; }
-.live .path.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
+/* The connection count is the first thing to give way when the header is short of room. */
+#status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Nothing to report: no dot either. */
+.live.quiet .pulse { display: none; }
 .live.busy .pulse { background: var(--ink); animation: blink 1.1s steps(2) infinite; }
 .views { display: flex; gap: 4px; }
+/* Windows: the header is the title bar (src/titlebar.ts). It drags the window, and the three
+   window buttons sit flush against its right edge at full header height. */
+#top.own-chrome { grid-template-columns: minmax(0, 296px) minmax(0, 1fr) auto auto; padding-right: 0; user-select: none; }
+#top.own-chrome .brand { overflow: hidden; }
+#top.own-chrome .views .btn { white-space: nowrap; }
+/* A narrow window gives up, in order: the brand's second word, the connection count, Spin and
+   some button padding. The window buttons and the game-traffic chip always stay. */
+@media (max-width: 1280px) {
+  #top.own-chrome { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  #top.own-chrome .brand .sub, #top.own-chrome .brand .sep { display: none; }
+}
+@media (max-width: 1160px) {
+  #top.own-chrome #status, #top.own-chrome .pulse, #top.own-chrome #viewSpin { display: none; }
+  #top.own-chrome .views { gap: 2px; }
+  #top.own-chrome .views .btn { padding: 5px 7px; }
+}
+.win-controls { display: flex; align-self: stretch; margin-left: 4px; }
+.win-controls[hidden] { display: none; }
+.win-controls button { width: 46px; border: 0; background: transparent; color: var(--ink-2); cursor: default; display: grid; place-items: center; transition: background .12s, color .12s; }
+.win-controls svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+.win-controls button:hover { background: var(--line-2); color: var(--ink); }
+.win-controls button[data-act="close"]:hover { background: var(--ink); color: var(--bg); }
+.win-controls button:focus-visible { outline: 1px solid var(--ink); outline-offset: -3px; }
 
 .btn { background: transparent; border: 1px solid var(--line-2); color: var(--ink-2); padding: 5px 11px; border-radius: 3px; cursor: pointer; font-size: 12px; line-height: 1.2; transition: border-color .12s, color .12s, background .12s; }
 .btn:hover { border-color: var(--ink-3); color: var(--ink); }
@@ -67,6 +92,8 @@ button, input { font: inherit; color: inherit; }
 .search input:focus { outline: none; border-color: var(--ink-3); }
 .block { flex: none; padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 .block:last-child { border-bottom: 0; }
+/* `display: flex` above would otherwise beat the hidden attribute (Update, Mini screen). */
+.block[hidden] { display: none; }
 .block.grow { flex: 1 0 auto; }
 .label > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label > .btn { flex: none; white-space: nowrap; }
@@ -192,6 +219,23 @@ button, input { font: inherit; color: inherit; }
 .foot { color: var(--ink-3); font-size: 11px; line-height: 1.45; margin-top: 2px; }
 
 /* globe overlays */
+/* Status card: the answer in words, over the globe's top left, clear of the Controls button above
+   it. It moves aside when the left panel opens, like the legend does. */
+.status-card { position: absolute; top: calc(var(--top) + 48px); left: 16px; width: min(348px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 13px; background: rgba(0, 0, 0, 0.82); border: 1px solid var(--line-2); border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); backdrop-filter: blur(6px); z-index: 4; transition: left .18s; }
+.status-card[hidden] { display: none; }
+#app.left-open .status-card { left: calc(296px + 16px); width: min(348px, calc(100% - 296px - 32px)); }
+.sc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.sc-head { font-size: 14px; line-height: 1.3; color: var(--ink-2); min-width: 0; }
+.sc-head b { display: block; color: var(--ink); font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; overflow-wrap: anywhere; }
+.sc-ms { flex: none; text-align: right; font-size: 26px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sc-ms small { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 3px; letter-spacing: 0; }
+.sc-ms span { display: block; margin-top: 4px; font-family: var(--mono); font-size: 10px; font-weight: 400; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); }
+.sc-why { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.sc-alert { font-size: 12px; line-height: 1.45; color: var(--ink); border-left: 2px solid var(--ink); padding-left: 8px; }
+.sc-why[hidden], .sc-alert[hidden], .sc-act[hidden] { display: none; }
+.sc-act { align-self: flex-start; padding: 6px 14px; font-size: 13px; color: var(--ink); border-color: var(--ink-3); }
+.sc-act.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.sc-act.primary:hover { color: var(--bg); background: #fff; }
 .legend { position: absolute; left: 16px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 5px 10px; background: rgba(0, 0, 0, 0.82); border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; color: var(--ink-3); pointer-events: none; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .sw { width: 18px; height: 0; border-top: 2px solid var(--ink-2); border-radius: 1px; }
@@ -385,6 +429,7 @@ button, input { font: inherit; color: inherit; }
 /* Relay tunnel section */
 .relay-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .relay-row .btn:disabled { opacity: .35; cursor: default; border-color: var(--line-2); color: var(--ink-2); }
+#miniScreen .btn:disabled, #update .btn:disabled { opacity: .35; cursor: default; border-color: var(--line-2); color: var(--ink-2); }
 .relay-row .btn[aria-pressed="true"]:disabled { opacity: 1; background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .seg { display: inline-flex; }
 .seg[hidden] { display: none; }
@@ -405,6 +450,8 @@ button, input { font: inherit; color: inherit; }
 .relay-game select:hover { border-color: var(--ink-3); }
 .relay-game select:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .relay-file { display: inline-block; margin-left: auto; white-space: nowrap; }
+.relay-first { display: flex; flex-direction: column; gap: 6px; }
+.relay-first[hidden] { display: none; }
 .relay-join { flex-wrap: nowrap; }
 .relay-join input { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--line-2); border-radius: 3px; padding: 4px 6px; font: inherit; font-family: var(--mono); font-size: 11px; }
 .relay-join input::placeholder { color: var(--ink-3); }
@@ -460,10 +507,6 @@ button, input { font: inherit; color: inherit; }
 #app.left-open #stage > .race-key { width: min(340px, calc(100% - 296px - 32px)); }
 
 /* Top-bar readout: where game traffic goes, and League's own ping for the last match. The one number to read from across the room. */
-.live .path { font-size: 12px; padding: 4px 10px; color: var(--ink); border-color: var(--ink-3); letter-spacing: 0.04em; }
-.live .path-ms { flex: none; font-size: 22px; font-weight: 600; color: var(--ink); letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; margin-right: 10px; cursor: default; }
-.live .path-ms small { font-size: 11px; font-weight: 400; color: var(--ink-3); margin-left: 3px; letter-spacing: 0; }
-.live .path-ms[hidden] { display: none; }
 
 /* Relay: On/Off is the one big control; game, test, import and invite live under Setup. */
 .relay-power { display: flex; flex: 1; }
@@ -493,8 +536,6 @@ button, input { font: inherit; color: inherit; }
 
 /* Relay section: one sentence for the path, one button that changes it, explainers on hover. */
 #relay .label [data-r="state"], #relay .relay-hint { display: none; }
-.relay-now { font-size: 13px; color: var(--ink-2); line-height: 1.4; }
-.relay-now b { color: var(--ink); font-weight: 600; font-size: 15px; }
 .relay-toggle { flex: 1; padding: 9px 0; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; color: var(--bg); background: var(--ink); border-color: var(--ink); }
 .relay-toggle:hover { color: var(--bg); border-color: var(--ink); background: #ffffff; }
 .relay-toggle.is-on { color: var(--ink); background: transparent; border-color: var(--ink-3); }

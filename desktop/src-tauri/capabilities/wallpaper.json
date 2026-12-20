@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "wallpaper",
+  "description": "Desktop wallpaper window: hears when the desktop is showing",
+  "windows": ["wallpaper-*"],
+  "permissions": ["core:event:default"]
+}

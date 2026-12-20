@@ -22,12 +22,15 @@ pub mod launchd;
 pub mod passport;
 #[cfg(unix)]
 pub mod mac_helper;
+pub mod panel;
 pub mod peak;
 pub mod platform;
 pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod update;
+pub mod wallpaper;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -764,8 +767,10 @@ fn tailscale_peers() -> Result<Vec<TsPeer>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_wallpaper::init());
+    builder
         .setup(|app| {
             let dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
             app.manage(AppState {
@@ -774,6 +779,15 @@ pub fn run() {
             });
             app.manage(geoip::GeoDb::load(dir.join("geoip")));
             deaths::watch(app_dir(app.handle()));
+            panel::start(app.handle());
+            update::start(app.handle());
+            wallpaper::start(app.handle());
+            // Started at sign-in for the panel's sake: keep the main window out of the way.
+            if std::env::args().any(|a| a == panel::BACKGROUND_FLAG) {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.minimize();
+                }
+            }
             // Fetch this month's database in the background when it is missing or stale.
             // The update is claimed here, before the webview loads, so the first lookup waits for it.
             if app.state::<geoip::GeoDb>().is_stale(geoip::now_secs()) && app.state::<geoip::GeoDb>().claim_update() {
@@ -793,6 +807,13 @@ pub fn run() {
                 });
             }
             Ok(())
+        })
+        // The panel window has no close button and must not outlive the app: closing the main
+        // window ends everything.
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             list_connections,
@@ -838,7 +859,16 @@ pub fn run() {
             gain::relay_gain_map,
             route_auto::route_auto,
             route_auto::route_check,
-            route_auto::match_race
+            route_auto::match_race,
+            panel::panel_snapshot,
+            panel::panel_status,
+            panel::panel_set_autostart,
+            update::update_status,
+            update::update_install,
+            wallpaper::wallpaper_status,
+            wallpaper::wallpaper_set,
+            wallpaper::wallpaper_active,
+            wallpaper::wallpaper_fit
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -25,6 +25,13 @@ dirs = "6"
 maxminddb = { version = "0.32", features = ["mmap"] }
 flate2 = "1"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+
+# Wallpaper mode (src/wallpaper.rs). The plugin puts the window on the desktop; the library under
+# it is named too so the mouse can be switched without the keyboard.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-wallpaper = "5"
+as-wallpaper = "1"
 
 [profile.release]
 codegen-units = 1

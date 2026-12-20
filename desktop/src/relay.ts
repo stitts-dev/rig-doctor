@@ -211,6 +211,8 @@ export interface RelayOptions {
   onStatus?: (status: RelayStatus) => void;
   /** Called after a relay config is imported, so other lists can pick it up. */
   onRelaysChanged?: () => void;
+  /** Called whenever the section redraws, so the status card can follow its mode, progress and errors. */
+  onRender?: () => void;
 }
 
 export interface RelayUi {
@@ -220,12 +222,17 @@ export interface RelayUi {
   disconnect: () => void;
   busy: () => boolean;
   fillGames: () => void;
+  /** Presses the section's own On/Off button, with all its checks and warnings. */
+  toggle: () => void;
+  /** What the section is doing, for the status card. */
+  view: () => { auto: boolean; busy: boolean; doing: string; error: string };
+  /** Puts the cursor in the invite box. */
+  focusInvite: () => void;
 }
 
 export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions = {}): RelayUi {
   root.innerHTML = `
     <div class="label"><span>Relay</span><span class="num" data-r="state">Off</span></div>
-    <div class="relay-now" data-r="now" aria-live="polite"></div>
     <ol class="flow" data-r="flow" aria-label="What Rig Doctor is doing now" aria-live="polite"></ol>
     <div class="relay-row">
       <div class="seg" role="group" aria-label="Relay mode">
@@ -250,7 +257,8 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
       <table class="relay-hosts" data-r="hosts" aria-label="Score per host" hidden></table>
       <div class="foot" data-r="pick"></div>
     </div>
-    <details class="relay-setup">
+    <div class="relay-first" data-r="joinSlot" hidden><div class="foot">Have a relay invite? Paste it here.</div></div>
+    <details class="relay-setup" data-r="setup">
       <summary>Setup and testing</summary>
       <label class="relay-row relay-game" title="Auto never switches while this game is in a match, and aims at its server"><span>Game</span><select data-r="game" aria-label="Game to watch"></select></label>
       <div class="relay-row">
@@ -266,7 +274,6 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     <div class="foot relay-err" data-r="err" hidden></div>`;
   const $ = <T extends HTMLElement>(k: string) => root.querySelector<T>(`[data-r="${k}"]`)!;
   const stateEl = $("state");
-  const nowEl = $("now");
   const toggle = $<HTMLButtonElement>("toggle");
   const file = $<HTMLInputElement>("file");
   const on = $<HTMLButtonElement>("on");
@@ -287,6 +294,8 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
   const modeHint = $("modeHint");
   const fileBtn = $("fileBtn");
   const joinForm = $<HTMLFormElement>("joinForm");
+  const joinSlot = $("joinSlot");
+  const setup = $("setup");
   const inviteIn = $<HTMLInputElement>("invite");
   const joinBtn = $<HTMLButtonElement>("joinBtn");
   gameSel.closest("label")!.hidden = !opts.game;
@@ -344,17 +353,21 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     test.disabled = busy || s?.state !== "up";
     // One control and one sentence: which way game traffic goes, and the one button that changes it.
     const live = !!s && s.state !== "down";
-    nowEl.innerHTML = !s ? "Checking…" : s.state === "up" && s.name ? `<b>Via ${esc(s.name)}</b> · game traffic goes through the relay` : s.state === "down" ? "<b>Direct</b> · game traffic goes straight to the game server" : `<b>${esc(STATE_TEXT[s.state])}</b>`;
     toggle.textContent = live ? "Turn relay off" : "Turn relay on";
     toggle.disabled = live ? off.disabled : on.disabled;
     toggle.classList.toggle("is-on", live);
     // A disabled button says why on hover, and Import stands out until there is a relay to use.
     const noRelay = !!s && !s.imported;
-    toggle.title = live ? "Send game traffic straight to the game server" : !s?.installed && s ? "Install WireGuard first" : !!s && !s.imported ? "Join a relay under Setup first" : "Send game traffic through the relay";
+    toggle.title = live ? "Send game traffic straight to the game server" : !s?.installed && s ? "Install WireGuard first" : !!s && !s.imported ? "Join a relay first: paste your invite below" : "Send game traffic through the relay";
     on.title = !s?.installed && s ? "Install WireGuard first" : noRelay ? "Import a relay config first" : "Send game traffic through the relay";
     off.title = "Send game traffic straight to the game server";
     test.title = s?.state === "up" ? "Ping the relay through the tunnel" : "Turn the relay on to test it";
     fileBtn.classList.toggle("ghost", !noRelay);
+    // With no relay, joining one is the only useful thing to do, so the invite box sits in the open
+    // under the main button. Once a relay exists it goes back under Setup with the other one-offs.
+    const joinHome = noRelay ? joinSlot : setup;
+    if (joinForm.parentElement !== joinHome) joinHome.append(joinForm);
+    joinSlot.hidden = !noRelay;
     // Lines under the controls are only what needs reading: problems, a warning, a Test result.
     // A healthy tunnel's facts (a fresh handshake, or the relay answering the probe) go on the hover.
     const lines: string[] = [];
@@ -363,7 +376,7 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     else if (s?.state === "up" && s.probe_ms != null) healthy.push(`relay answering in ${Math.round(s.probe_ms)} ms`);
     else if (s?.state === "up" && !s.detail) lines.push(handshakeText(null));
     if (latency && s?.state === "up") lines.push(latency);
-    if (s && !s.imported) lines.push("No relay yet: join one under Setup.");
+    if (s && !s.imported) lines.push("No relay yet. Paste your invite above to join one.");
     // With a probe reply, the backend's detail only explains why there is no handshake time.
     if (s?.detail) (s.state === "up" && s.probe_ms != null ? healthy : lines).push(s.detail);
     if (warning) lines.unshift(warning);
@@ -371,8 +384,8 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     info.hidden = !lines.length;
     // The relay's address stays out of the panel, which gets screenshotted. Hovering the state shows it.
     const where = s?.endpoint ? `Relay ${s.name ?? ""} at ${s.endpoint}` : "";
-    stateEl.title = where;
-    nowEl.title = [where, ...healthy].filter(Boolean).join(" · ");
+    stateEl.title = [where, ...healthy].filter(Boolean).join(" · ");
+    opts.onRender?.();
     renderAuto();
     renderFlow();
   };
@@ -638,5 +651,14 @@ export function mountRelay(api: Backend, root: HTMLElement, opts: RelayOptions =
     if (!busy) void refresh();
   }, 5000);
   setInterval(() => void check(), CHECK_EVERY_MS);
-  return { refresh, connect, disconnect, busy: () => busy, fillGames };
+  return {
+    refresh,
+    connect,
+    disconnect,
+    busy: () => busy,
+    fillGames,
+    toggle: () => toggle.click(),
+    view: () => ({ auto, busy, doing, error: err.hidden ? "" : (err.textContent ?? "") }),
+    focusInvite: () => $<HTMLInputElement>("invite").focus(),
+  };
 }
