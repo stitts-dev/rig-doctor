@@ -11,7 +11,7 @@ import { RouteGlobe, type ArcDatum, type PointDatum } from "./globe";
 import { GlobeExtras, LAYERS, type Beacon, type Layer, type Spot, type Tle } from "./globe-extras";
 import { LANDMARKS } from "./landmarks";
 import type { Passport } from "./passport";
-import { isPrivateIp, placeFromRdns, plausibleForRtt } from "./geo";
+import { haversineKm, isPrivateIp, placeFromRdns, plausibleForRtt } from "./geo";
 import type { Config, Conn, DoneEvent, Geo, HopEvent, RdnsEvent } from "./types";
 
 /** How often the connections are read while the desktop is showing. */
@@ -20,6 +20,9 @@ const REFRESH_MS = 15_000;
 const MAX_ARCS = 40;
 /** The busiest few places keep the dashed arc with a packet running along it; the rest are hairlines. */
 const LIVELY_ARCS = 3;
+/** Around this PC, where every arc starts, only the busiest few places get an arc and a tower: the rest would pile up. They still count in their region's card. */
+const NEAR_HOME_KM = 1300;
+const NEAR_HOME_MAX = 3;
 /** How often the passport and the relays are read again: they change when a trace finishes. */
 const HISTORY_MS = 10 * 60_000;
 /** How often the satellites' orbits are asked for. The backend keeps them a day. */
@@ -108,10 +111,12 @@ async function refresh(): Promise<void> {
     }
     const busiest = [...spots.values()].sort((a, b) => b.n - a.n).slice(0, MAX_ARCS);
     const place = (g: Geo): string => [g.city, g.country].filter(Boolean).join(", ") || g.query;
-    extras.setTowers(busiest.map(({ g, procs, n }): Spot => ({ lat: g.lat!, lng: g.lon!, n, title: g.city || g.query, sub: [...procs].slice(0, 2).join(", ") })));
+    let near = 0;
+    const drawn = new Set(busiest.filter(({ g }) => haversineKm(home!.lat, home!.lng, g.lat!, g.lon!) > NEAR_HOME_KM || near++ < NEAR_HOME_MAX));
+    extras.setTowers(busiest.map((b): Spot => ({ lat: b.g.lat!, lng: b.g.lon!, n: b.n, title: b.g.city || b.g.query, sub: [...b.procs].slice(0, 2).join(", "), hidden: !drawn.has(b) })));
     const game = conns.find((c) => /league of legends|riot/i.test(c.process) && !isPrivateIp(c.remote_ip));
     routeTarget = game?.remote_ip ?? busiest.map((b) => b.g.query).find((ip) => !isPrivateIp(ip)) ?? null;
-    liveArcs = busiest.map(({ g, procs }, i) => ({
+    liveArcs = busiest.filter((b) => drawn.has(b)).map(({ g, procs }, i) => ({
         sLat: home!.lat,
         sLng: home!.lng,
         eLat: g.lat!,

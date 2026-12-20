@@ -29,6 +29,8 @@ export interface Spot {
   n: number;
   title: string;
   sub: string;
+  /** Counted in its region's card but given no tower: one of many crowded round this PC. */
+  hidden?: boolean;
 }
 
 /** A city a traced route has crossed, and by how many traces. */
@@ -210,7 +212,7 @@ export class GlobeExtras {
     this.spots = spots;
     // Busiest first, each later place joining a tower already standing nearby. The card still lists every place.
     const towers: { lat: number; lng: number; n: number }[] = [];
-    for (const s of [...spots].sort((a, b) => b.n - a.n)) {
+    for (const s of spots.filter((x) => !x.hidden).sort((a, b) => b.n - a.n)) {
       const at = this.globe.world(s.lat, s.lng, 0);
       const near = towers.find((t) => this.globe.world(t.lat, t.lng, 0).angleTo(at) < (TOWER_MERGE_DEG * Math.PI) / 180);
       if (near) near.n += s.n;
