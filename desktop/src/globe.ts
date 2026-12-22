@@ -192,6 +192,8 @@ interface Node {
 type Pt = [number, number];
 
 // Node box size in globe units per unit of camera altitude, so a node keeps its size on screen.
+/** After a drag, a turning globe waits this long before it turns again. */
+const SPIN_RESUME_MS = 30_000;
 const NODE_PER_ALT = 1.1;
 const SCALE: Record<NodeKind, number> = { home: 1.3, relay: 1.15, hop: 1 };
 // Altitude change that counts as a zoom, so float noise in the camera does not rescale every frame.
@@ -243,6 +245,8 @@ const NODE_GAP_PX = 3;
 // Right of the box reads best, so it is tried first, then above, below and finally left.
 const ORIENTS: Orient[] = ["right", "right-up", "right-down", "top", "bottom", "left", "left-up", "left-down"];
 const RANK: Record<NodeKind, number> = { home: 0, relay: 1, hop: 2 };
+/** The wallpaper's marks are all drawn to one scale. */
+const DOT_FACTOR = 3;
 const nodeFactor = (d: PointDatum): number => SCALE[d.kind] * (d.bright || d.kind !== "hop" ? 1 : 0.6);
 const key = (lat: number, lng: number): string => `${lat.toFixed(2)},${lng.toFixed(2)}`;
 
@@ -336,6 +340,51 @@ function landObject(features: { geometry: LandGeometry }[], R: number): THREE.Gr
   land.name = "land";
   land.add(border, cap);
   return land;
+}
+
+// The wallpaper's marks, flat on the ground and drawn only in the route line's own terms: this PC is
+// a dot in a ring, a stop is a bead on the line, and the route's end is a dot. Sizes are in the same
+// unit as the boxes above, which they stand in for.
+const DOT = new THREE.CircleGeometry(0.1, 32);
+const BEAD = new THREE.CircleGeometry(0.075, 32);
+const BEAD_RING = new THREE.RingGeometry(0.075, 0.105, 40);
+const HOME_RING = new THREE.RingGeometry(0.2, 0.225, 48);
+/** Larger than what is drawn, so the pointer needn't be exact. Never seen. */
+const DOT_HIT = new THREE.CircleGeometry(0.2, 16);
+// Drawn over everything, so a mark always covers the end of the line landing on it. Marks round
+// the back of the globe are hidden by hand instead (faceDots).
+const DOT_WHITE = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false });
+const DOT_HOLE = new THREE.MeshBasicMaterial({ color: 0x000000, depthTest: false });
+const DOT_HOME_RING = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, depthTest: false });
+const DOT_UNSEEN = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+/** A mark's reach from its centre. */
+const dotReach = (d: PointDatum): number => (d.kind === "home" ? 0.225 : 0.105);
+
+function dotNode(d: PointDatum): THREE.Object3D {
+  const g = new THREE.Group();
+  // The mark itself turns to face the camera every frame (faceDots), so it stays round from any angle.
+  const face = new THREE.Group();
+  g.add(face);
+  g.userData.face = face;
+  const put = (geo: THREE.BufferGeometry, mat: THREE.Material, z: number): void => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.z = z;
+    // After the lines, and the ring after the hole it surrounds.
+    m.renderOrder = 10 + face.children.length;
+    face.add(m);
+  };
+  put(DOT_HIT, DOT_UNSEEN, 0.03);
+  if (d.kind === "home") {
+    put(DOT, DOT_WHITE, 0.02);
+    put(HOME_RING, DOT_HOME_RING, 0.02);
+  } else if (d.bright) put(DOT, DOT_WHITE, 0.02);
+  else {
+    put(BEAD, DOT_HOLE, 0.02);
+    put(BEAD_RING, DOT_WHITE, 0.02);
+  }
+  g.userData.kind = d.kind;
+  g.userData.factor = DOT_FACTOR;
+  return g;
 }
 
 function serverNode(d: PointDatum): THREE.Object3D {
@@ -447,6 +496,7 @@ interface Racer {
 export class RouteGlobe {
   private g: GlobeInstance;
   private spinning = false;
+  private spinTimer = 0;
   private nodes = new Set<THREE.Object3D>();
   private raw: { arcs: ArcDatum[]; points: PointDatum[]; wants: LabelWant[] } = { arcs: [], points: [], wants: [] };
   private alt = 2.5;
@@ -474,7 +524,8 @@ export class RouteGlobe {
   private pulseT0 = 0;
   private paused = false;
 
-  constructor(private el: HTMLElement) {
+  /** `marks`: how places are drawn. Boxes in the app, dots and rings on the wallpaper. */
+  constructor(private el: HTMLElement, private marks: "boxes" | "dots" = "boxes") {
     const reduce = reduceMotion();
     this.g = new Globe(el, { animateIn: false })
       .backgroundColor("#000000")
@@ -507,10 +558,11 @@ export class RouteGlobe {
       .arcLabel((d: object) => ((d as DrawnArc).layer !== "shadow" && (d as ArcDatum).label ? `<div class="tooltip">${(d as ArcDatum).label}</div>` : ""))
       .objectLat((d: object) => (d as PointDatum).lat)
       .objectLng((d: object) => (d as PointDatum).lng)
-      .objectAltitude(0.002)
+      // Dots sit exactly where the lines land, on the ground, and are drawn over it. Boxes stand up out of the land.
+      .objectAltitude(marks === "dots" ? 0 : 0.002)
       .objectFacesSurface(true)
       .objectThreeObject((d: object) => {
-        const o = serverNode(d as PointDatum);
+        const o = marks === "dots" ? dotNode(d as PointDatum) : serverNode(d as PointDatum);
         this.nodes.add(o);
         this.scaleNode(o);
         return o;
@@ -528,10 +580,20 @@ export class RouteGlobe {
     mat.emissive.set("#000000");
     mat.shininess = 0;
 
-    const ctl = this.g.controls() as unknown as { autoRotateSpeed: number; autoRotate: boolean; enableDamping: boolean; dampingFactor: number };
+    const ctl = this.g.controls() as unknown as { autoRotateSpeed: number; autoRotate: boolean; enableDamping: boolean; dampingFactor: number; addEventListener(e: string, f: () => void): void };
+    // A drag carries on after the button is let go and glides to a stop.
     ctl.enableDamping = true;
-    ctl.dampingFactor = 0.08;
+    ctl.dampingFactor = 0.035;
     ctl.autoRotateSpeed = 0.5;
+    // A globe that was turning stays where it was dragged for a while before it turns again.
+    ctl.addEventListener("start", () => {
+      clearTimeout(this.spinTimer);
+      ctl.autoRotate = false;
+    });
+    ctl.addEventListener("end", () => {
+      clearTimeout(this.spinTimer);
+      this.spinTimer = window.setTimeout(() => (ctl.autoRotate = this.spinning), SPIN_RESUME_MS);
+    });
 
     this.overlay = document.createElement("div");
     this.overlay.className = "gcards";
@@ -560,6 +622,16 @@ export class RouteGlobe {
     if (this.land) {
       this.g.scene().remove(this.land);
       for (const o of this.land.children) (o as THREE.Mesh).geometry.dispose();
+    }
+    // On the wallpaper a line runs on through the faint land right down to the mark it lands on,
+    // instead of stopping short of it at the land's surface.
+    if (this.marks === "dots") {
+      const cap = land.children.find((o) => o instanceof THREE.Mesh) as THREE.Mesh | undefined;
+      if (cap) {
+        const m = (cap.material as THREE.Material).clone();
+        m.depthWrite = false;
+        cap.material = m;
+      }
     }
     this.land = land;
     this.g.scene().add(land);
@@ -686,6 +758,7 @@ export class RouteGlobe {
 
   toggleSpin(): boolean {
     this.spinning = !this.spinning;
+    clearTimeout(this.spinTimer);
     (this.g.controls() as unknown as { autoRotate: boolean }).autoRotate = this.spinning;
     return this.spinning;
   }
@@ -773,13 +846,17 @@ export class RouteGlobe {
     // 1. Boxes.
     const nodes: Node[] = [];
     const nodeOf = new Map<PointDatum, Node>();
+    const dots = this.marks === "dots";
+    const factor = (p: PointDatum) => (dots ? DOT_FACTOR : nodeFactor(p));
+    // How much room a mark takes: half its width and depth, and its height.
+    const room = (p: PointDatum) => (dots ? [dotReach(p), dotReach(p), 0] : [0.5, 0.31, 0.5]);
     const order = (p: PointDatum) => RANK[p.kind] * 2 + (p.bright ? 0 : 1);
     for (const p of [...this.raw.points].sort((a, b) => order(a) - order(b))) {
       const c = this.world(p.lat, p.lng, 0.002);
       const s = screen(c);
       let r = 0;
       if (s) {
-        const edge = screen(c.clone().addScaledVector(frame(c).east, Math.max(0.15, alt * NODE_PER_ALT * nodeFactor(p)) * 0.5));
+        const edge = screen(c.clone().addScaledVector(frame(c).east, Math.max(0.15, alt * NODE_PER_ALT * factor(p)) * room(p)[0]));
         r = edge ? Math.hypot(edge[0] - s[0], edge[1] - s[1]) : 0;
       }
       const near = s ? nodes.find((n) => n.s && Math.hypot(n.s[0] - s[0], n.s[1] - s[1]) < n.r + r + NODE_GAP_PX) : undefined;
@@ -804,9 +881,10 @@ export class RouteGlobe {
       o.setRotationFromEuler(new THREE.Euler(-n.p.lat * D, n.p.lng * D, 0, "YXZ"));
       o.updateMatrixWorld();
       // The box (1 x 0.62 x 0.5, standing on the surface), grown so it keeps NODE_GAP_PX clear.
-      const k = Math.max(0.15, alt * NODE_PER_ALT * nodeFactor(n.p)) * (1 + NODE_GAP_PX / Math.max(1, n.r));
+      const k = Math.max(0.15, alt * NODE_PER_ALT * factor(n.p)) * (1 + NODE_GAP_PX / Math.max(1, n.r));
       const pts: (Pt | null)[] = [];
-      for (const x of [-0.5, 0.5]) for (const y of [-0.31, 0.31]) for (const z of [0, 0.5]) pts.push(screen(new THREE.Vector3(x * k, y * k, z * k).applyMatrix4(o.matrixWorld)));
+      const [hx, hy, hz] = room(n.p);
+      for (const x of [-hx, hx]) for (const y of [-hy, hy]) for (const z of [0, hz]) pts.push(screen(new THREE.Vector3(x * k, y * k, z * k).applyMatrix4(o.matrixWorld)));
       // Near the horizon some corners can fail to project: keep the outline of the ones that do,
       // or at least the square around the box's centre, so a label never lands on a visible box.
       const seen = pts.filter((q): q is Pt => !!q);
@@ -878,12 +956,14 @@ export class RouteGlobe {
     }
     // Depth cues for every line: a shadow on the ground under it. The selected and relay routes
     // also get a soft glow and a short bright pulse that runs from this machine towards the server.
+    // The wallpaper (dots) draws one clean line and its pulse: no shadow, no glow.
+    const plain = this.marks === "dots";
     const drawn: DrawnArc[] = [];
     for (const a of arcs.values()) {
-      if (a.rank < 2 || a.color[0] !== "rgba(48,48,48,0.9)")
+      if (!plain && (a.rank < 2 || a.color[0] !== "rgba(48,48,48,0.9)"))
         drawn.push({ ...a, layer: "shadow", alt: SHADOW_ALT, stroke: a.stroke * 0.7, color: a.rank === 0 ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.09)", label: "" });
       if (a.rank < 2) {
-        drawn.push({ ...a, layer: "glow", stroke: a.stroke * GLOW_X, color: GLOW_COLORS[a.rank] }); // keeps the main line's dashes
+        if (!plain) drawn.push({ ...a, layer: "glow", stroke: a.stroke * GLOW_X, color: GLOW_COLORS[a.rank] }); // keeps the main line's dashes
         // A race lane's packet is the race itself (runRace), not a looping pulse.
         if (!a.race) drawn.push({ ...a, layer: "pulse", stroke: a.stroke * 1.5, color: ["rgba(255,255,255,0)", "#ffffff"], dashLen: 0.18, dashGap: 0.95, dashMs: pulseMs(a.ms) });
       }
@@ -1082,14 +1162,33 @@ export class RouteGlobe {
       if (this.paused) return;
       if (!this.hoverTuned) this.tuneHover();
       this.onCamera();
+      if (this.marks === "dots") this.faceDots();
       this.positionCards();
       const still = reduceMotion();
       LINE_HOME.opacity = still ? 1 : 0.55 + 0.45 * Math.cos((t / 1500) * Math.PI * 2);
+      DOT_HOME_RING.opacity = LINE_HOME.opacity;
       this.runRace(t);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }
+
+  /** Turns each wallpaper mark to the camera, and hides the ones round the back of the globe. */
+  private faceDots(): void {
+    const cam = this.g.camera();
+    const camQ = cam.getWorldQuaternion(this.tmpQ[0]);
+    const R = this.g.getGlobeRadius();
+    for (const o of this.nodes) {
+      const face = o.userData.face as THREE.Object3D | undefined;
+      if (!face) continue;
+      o.updateWorldMatrix(true, false);
+      // A point on the globe is in sight when it lies on the camera's side of the horizon plane.
+      face.visible = o.getWorldPosition(this.tmpV).dot(cam.position) > R * R * 1.0001;
+      face.quaternion.copy(o.getWorldQuaternion(this.tmpQ[1]).invert().multiply(camQ));
+    }
+  }
+  private tmpQ = [new THREE.Quaternion(), new THREE.Quaternion()];
+  private tmpV = new THREE.Vector3();
 
   /** A lane's packet and win light, made the first time the lane is drawn. */
   private racer(lane: RaceLane): Racer {

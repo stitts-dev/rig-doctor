@@ -110,7 +110,38 @@ pub fn wallpaper_fit(app: AppHandle, dpr: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// The wallpaper's menu asks for the app itself: bring the main window up and to the front.
+/// Whether wallpaper mode is on. While it is, the app lives in the tray: its window hides when
+/// closed, and starts hidden at sign-in, since the desktop itself is the app's face.
+pub fn on(app: &AppHandle) -> bool {
+    cfg!(windows) && flag(app).exists()
+}
+
+/// The tray icon: a click brings the app's window back, and its menu opens or quits the app.
+/// It is how a hidden window is reached, so it is there whether or not wallpaper mode is on.
+#[cfg(windows)]
+pub fn tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let menu = Menu::with_items(app, &[&MenuItem::with_id(app, "open", "Open Rig Doctor", true, None::<&str>)?, &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?])?;
+    let mut tray = TrayIconBuilder::with_id("main").tooltip("Rig Doctor").menu(&menu).show_menu_on_left_click(false);
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.on_menu_event(|app, e| match e.id.as_ref() {
+        "open" => drop(wallpaper_open_app(app.clone())),
+        "quit" => app.exit(0),
+        _ => {}
+    })
+    .on_tray_icon_event(|tray, e| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            let _ = wallpaper_open_app(tray.app_handle().clone());
+        }
+    })
+    .build(app)?;
+    Ok(())
+}
+
+/// The wallpaper's menu, and the tray, ask for the app itself: bring the main window up and to the front.
 #[tauri::command]
 pub fn wallpaper_open_app(app: AppHandle) -> Result<(), String> {
     use tauri::Manager;
@@ -128,9 +159,11 @@ pub struct Tle {
     pub l2: String,
 }
 
-/// Space stations, from CelesTrak's public catalogue. Nothing about this PC is sent.
-const TLE_URL: &str = "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle";
-const TLE_FILE: &str = "stations.tle";
+/// Space stations, the brightest satellites and the GPS satellites, from CelesTrak's public
+/// catalogue. Nothing about this PC is sent. The first group must arrive; the others are added when they do.
+const TLE_GROUPS: [&str; 3] = ["stations", "visual", "gps-ops"];
+/// ".2": GPS was added, so orbits saved before it are fetched again.
+const TLE_FILE: &str = "satellites.2.tle";
 /// Orbits are fetched again once the saved ones are this old.
 const TLE_FRESH: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 /// Past this age a saved orbit puts a satellite visibly in the wrong place, so none are shown.
@@ -166,21 +199,222 @@ pub async fn wallpaper_satellites(app: AppHandle) -> Result<Vec<Tle>, String> {
     };
     if due {
         let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
-        if let Ok(res) = client.get(TLE_URL).send().await {
-            if let Ok(text) = res.text().await {
-                if !parse_tles(&text).is_empty() {
-                    if let Some(dir) = path.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(&path, text);
+        let mut all = String::new();
+        for group in TLE_GROUPS {
+            let url = format!("https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=tle");
+            let text = match client.get(url).send().await {
+                Ok(res) => res.text().await.unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+            if parse_tles(&text).is_empty() {
+                if all.is_empty() {
+                    break;
                 }
+                continue;
             }
+            all.push_str(&text);
+            all.push('\n');
+        }
+        if !all.is_empty() {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&path, all);
         }
     }
     if !age(&path).is_some_and(|a| a < TLE_STALE) {
         return Err("no current orbits".into());
     }
     Ok(parse_tles(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?))
+}
+
+/// What the public catalogue says a satellite is: its kind, whose it is, and when and where it went up.
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct SatFact {
+    /// Its catalogue number, as in its orbit's first line.
+    pub id: u32,
+    /// "PAY" (a satellite), "R/B" (a rocket stage), "DEB" (debris) or "UNK".
+    pub kind: String,
+    /// The catalogue's code for its owner, such as "US" or "PRC".
+    pub owner: String,
+    /// The launch date, year-month-day.
+    pub launched: String,
+    /// The catalogue's code for its launch site, such as "AFETR".
+    pub site: String,
+    /// The catalogue's status code: "+" working, "-" not, and a few rarer ones.
+    pub status: String,
+}
+
+const CAT_FILE: &str = "satellites.cat.json";
+/// What a satellite is does not change: the saved catalogue is good for a week.
+const CAT_FRESH: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+static CAT_TRIED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Catalogue records from CelesTrak's JSON. A record without a number is left out; any other
+/// field that is missing is left empty.
+fn parse_satcat(text: &str) -> Vec<SatFact> {
+    let Ok(rows) = serde_json::from_str::<Vec<serde_json::Value>>(text) else { return Vec::new() };
+    let field = |r: &serde_json::Value, k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    rows.iter()
+        .filter_map(|r| {
+            let id = r.get("NORAD_CAT_ID").and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))?;
+            Some(SatFact {
+                id: u32::try_from(id).ok()?,
+                kind: field(r, "OBJECT_TYPE"),
+                owner: field(r, "OWNER"),
+                launched: field(r, "LAUNCH_DATE"),
+                site: field(r, "LAUNCH_SITE"),
+                status: field(r, "OPS_STATUS_CODE"),
+            })
+        })
+        .collect()
+}
+
+/// What each of the wallpaper's satellites is, from the same public catalogue as their orbits.
+/// Saved for a week. Without it the satellites are still drawn; their cards just say less.
+#[tauri::command]
+pub async fn wallpaper_satcat(app: AppHandle) -> Vec<SatFact> {
+    let path = crate::app_dir(&app).join(CAT_FILE);
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a < CAT_FRESH);
+    let due = !fresh && {
+        let mut tried = CAT_TRIED.lock().unwrap();
+        let due = !tried.is_some_and(|at| at.elapsed() < TLE_RETRY);
+        if due {
+            *tried = Some(std::time::Instant::now());
+        }
+        due
+    };
+    if due {
+        if let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() {
+            let mut all = Vec::new();
+            for group in TLE_GROUPS {
+                let url = format!("https://celestrak.org/satcat/records.php?GROUP={group}&FORMAT=JSON");
+                if let Ok(res) = client.get(url).send().await {
+                    all.extend(parse_satcat(&res.text().await.unwrap_or_default()));
+                }
+            }
+            if !all.is_empty() {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&path, serde_json::to_string(&all).unwrap_or_default());
+            }
+        }
+    }
+    std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// A rocket launch from the public schedule (The Space Devs' Launch Library 2).
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Launch {
+    /// The rocket, such as "Falcon 9 Block 5".
+    pub rocket: String,
+    /// Who flies it, such as "SpaceX".
+    pub provider: String,
+    pub mission: String,
+    /// What the mission is for, in a sentence or two. Empty when the schedule doesn't say.
+    pub about: String,
+    /// Where it is going, such as "Low Earth Orbit".
+    pub orbit: String,
+    /// The schedule's status, such as "Go", "TBD" or "In Flight".
+    pub status: String,
+    /// When it lifts off (or did), as the schedule gives it: an ISO time in UTC.
+    pub net: String,
+    pub pad: String,
+    pub place: String,
+    pub lat: f64,
+    pub lng: f64,
+}
+
+const LAUNCH_URL: &str = "https://ll.thespacedevs.com/2.2.0/launch/upcoming/?limit=12&mode=normal";
+const LAUNCH_FILE: &str = "launches.json";
+/// The schedule's free use allows a few requests an hour: one an hour at most, worked or not.
+const LAUNCH_FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
+static LAUNCH_TRIED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Launches from the schedule's JSON. One without a pad position is left out.
+fn parse_launches(text: &str) -> Vec<Launch> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
+    let s = |v: &serde_json::Value, path: &[&str]| -> String {
+        let mut at = v;
+        for k in path {
+            at = match at.get(k) {
+                Some(x) => x,
+                None => return String::new(),
+            };
+        }
+        // The schedule's text is sometimes UTF-8 read as Latin-1 once: put its apostrophes back.
+        at.as_str().unwrap_or("").trim().replace("\u{e2}\u{20ac}\u{2122}", "\u{2019}")
+    };
+    let num = |v: Option<&serde_json::Value>| v.and_then(|x| x.as_f64().or_else(|| x.as_str()?.trim().parse().ok()));
+    let first_sentences = |t: String| -> String {
+        let t = t.split("\n").next().unwrap_or("").trim().to_string();
+        if t.chars().count() <= 220 {
+            return t;
+        }
+        let cut: String = t.chars().take(220).collect();
+        match cut.rfind(". ") {
+            Some(i) => cut[..=i].to_string(),
+            None => format!("{}\u{2026}", cut.trim_end()),
+        }
+    };
+    v.get("results")
+        .and_then(|r| r.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let pad = r.get("pad")?;
+                    let (lat, lng) = (num(pad.get("latitude"))?, num(pad.get("longitude"))?);
+                    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
+                        return None;
+                    }
+                    Some(Launch {
+                        rocket: s(r, &["rocket", "configuration", "full_name"]),
+                        provider: s(r, &["launch_service_provider", "name"]),
+                        mission: s(r, &["mission", "name"]),
+                        about: first_sentences(s(r, &["mission", "description"])),
+                        orbit: s(r, &["mission", "orbit", "name"]),
+                        status: s(r, &["status", "abbrev"]),
+                        net: s(r, &["net"]),
+                        pad: s(pad, &["name"]),
+                        place: s(pad, &["location", "name"]),
+                        lat,
+                        lng,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The next rocket launches, from the public schedule. Saved for an hour; when the schedule can't be
+/// reached the saved list is used. Nothing about this PC is sent.
+#[tauri::command]
+pub async fn wallpaper_launches(app: AppHandle) -> Vec<Launch> {
+    let path = crate::app_dir(&app).join(LAUNCH_FILE);
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a < LAUNCH_FRESH);
+    let due = !fresh && {
+        let mut tried = LAUNCH_TRIED.lock().unwrap();
+        let due = !tried.is_some_and(|at| at.elapsed() < LAUNCH_FRESH);
+        if due {
+            *tried = Some(std::time::Instant::now());
+        }
+        due
+    };
+    if due {
+        if let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() {
+            if let Ok(res) = client.get(LAUNCH_URL).send().await {
+                let got = parse_launches(&res.text().await.unwrap_or_default());
+                if !got.is_empty() {
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(&path, serde_json::to_string(&got).unwrap_or_default());
+                }
+            }
+        }
+    }
+    std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 /// Registers the state and, on Windows, starts the loop that keeps the desktop as the setting says.
@@ -201,6 +435,33 @@ pub fn start(app: &AppHandle) {
             }
         });
     }
+}
+
+/// Whether the wallpaper can be seen on a monitor. Windows calls the empty desktop itself a
+/// full-screen app ("busy") whenever it is in front, so with every window closed or minimised the
+/// library reports the monitor hidden. With the desktop in front, "fullscreen" alone hides nothing.
+fn seen(visible: bool, reasons: &[String], desktop_in_front: bool) -> bool {
+    visible || (desktop_in_front && reasons.iter().all(|r| !matches!(r.as_str(), "covered" | "locked" | "displayOff")) && reasons.iter().any(|r| r == "fullscreen"))
+}
+
+/// The desktop itself (its icons, or the wallpaper behind them) is the window in front, or the
+/// window in front is not on screen at all (after Win+D focus can land on this app's hidden window).
+#[cfg(windows)]
+fn desktop_in_front() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, IsIconic, IsWindowVisible};
+    // SAFETY: the buffer is ours and its length is passed; a stale or null handle just gives 0.
+    let (class, on_screen) = unsafe {
+        let front = GetForegroundWindow();
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(front, buf.as_mut_ptr(), buf.len() as i32);
+        (String::from_utf16_lossy(&buf[..n.max(0) as usize]), IsWindowVisible(front) != 0 && IsIconic(front) == 0)
+    };
+    matches!(class.as_str(), "Progman" | "WorkerW") || !on_screen
+}
+
+#[cfg(not(windows))]
+fn desktop_in_front() -> bool {
+    false
 }
 
 /// How long one look for a running game is trusted. Looking means listing every process.
@@ -265,7 +526,8 @@ fn keep(app: &AppHandle, state: &Wallpaper, game: &mut Option<(bool, std::time::
     };
     state.showing.store(true, Ordering::Relaxed);
 
-    let visible = app.wallpaper().visibility().map_err(|e| e.to_string())?.iter().any(|m| m.visible && m.window_labels.contains(&label));
+    let desktop = desktop_in_front();
+    let visible = app.wallpaper().visibility().map_err(|e| e.to_string())?.iter().any(|m| m.window_labels.contains(&label) && seen(m.visible, &m.reasons, desktop));
     if state.active.swap(visible, Ordering::Relaxed) != visible {
         let _ = w.emit(EVENT, visible);
     }
@@ -290,6 +552,49 @@ fn keep(app: &AppHandle, state: &Wallpaper, game: &mut Option<(bool, std::time::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_empty_desktop_in_front_is_not_a_fullscreen_app() {
+        let r = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(seen(true, &[], false));
+        assert!(seen(false, &r(&["fullscreen"]), true), "desktop in front: Windows' 'busy' is the desktop itself");
+        assert!(!seen(false, &r(&["fullscreen"]), false), "a real full-screen app still hides it");
+        assert!(!seen(false, &r(&["fullscreen", "locked"]), true));
+        assert!(!seen(false, &r(&["covered"]), true));
+        assert!(!seen(false, &r(&["fullscreen", "displayOff"]), true));
+    }
+
+    #[test]
+    fn parse_launches_reads_pads_as_text_or_numbers_and_skips_unplaced() {
+        let text = r#"{"results":[
+          {"net":"2026-12-21T21:13:57Z","status":{"abbrev":"Go"},"launch_service_provider":{"name":"SpaceX"},
+           "rocket":{"configuration":{"full_name":"Falcon 9 Block 5"}},
+           "mission":{"name":"Demo","description":"It goes up.\r\n\r\nMore later.","orbit":{"name":"Low Earth Orbit"}},
+           "pad":{"name":"SLC-40","latitude":"28.56","longitude":"-80.57","location":{"name":"Cape Canaveral, FL, USA"}}},
+          {"net":"x","pad":{"name":"Nowhere"}},
+          {"net":"y","mission":{"description":"The booster\u00e2\u20ac\u2122s job."},"pad":{"latitude":62.9,"longitude":40.5}}
+        ]}"#;
+        let got = parse_launches(text);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].rocket, "Falcon 9 Block 5");
+        assert_eq!(got[0].about, "It goes up.");
+        assert_eq!((got[0].lat, got[0].lng), (28.56, -80.57));
+        assert_eq!(got[0].place, "Cape Canaveral, FL, USA");
+        assert_eq!(got[1].about, "The booster\u{2019}s job.");
+        assert_eq!(got[1].rocket, "");
+        assert!(parse_launches("not json").is_empty());
+    }
+
+    #[test]
+    fn parse_satcat_reads_records_and_skips_junk() {
+        let text = r#"[{"OBJECT_NAME":"ISS (ZARYA)","NORAD_CAT_ID":25544,"OBJECT_TYPE":"PAY","OPS_STATUS_CODE":"+","OWNER":"ISS","LAUNCH_DATE":"1998-11-20","LAUNCH_SITE":"TTMTR"},
+            {"NORAD_CAT_ID":"12139","OBJECT_TYPE":"R/B","OWNER":"CIS"},{"OBJECT_NAME":"no number"}]"#;
+        let got = parse_satcat(text);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], SatFact { id: 25544, kind: "PAY".into(), owner: "ISS".into(), launched: "1998-11-20".into(), site: "TTMTR".into(), status: "+".into() });
+        assert_eq!((got[1].id, got[1].kind.as_str(), got[1].launched.as_str()), (12139, "R/B", ""));
+        assert!(parse_satcat("<html>Service Unavailable</html>").is_empty());
+    }
 
     #[test]
     fn parse_tles_reads_names_and_both_lines_and_skips_junk() {
