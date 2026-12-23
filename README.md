@@ -88,3 +88,8 @@ Requires Intel PresentMon (console app). Each run also writes a `.json` sidecar 
 - Windows 10/11 (PowerShell — commands are 5.1-compatible)
 - NVIDIA GPU checks use `nvidia-smi` when available; other GPUs get the generic sweep
 - HWiNFO (or similar) recommended for CPU/VRM/NVMe temps — Windows doesn't expose them reliably
+
+## Data credits
+
+- Undersea cables on the desktop wallpaper: © OpenStreetMap contributors, Open Database Licence (`desktop/public/cables.json`, built by `scripts/build-cables.mjs`).
+- Space station orbits on the desktop wallpaper: CelesTrak.

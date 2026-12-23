@@ -33,6 +33,8 @@ allow = [
   "MPL-2.0",
   "CDLA-Permissive-2.0",
 ]
+# Permissive too, but needed by one crate only: tauri-plugin-wallpaper brings it in for Redox OS builds.
+exceptions = [{ allow = ["BSD-2-Clause"], crate = "arrayref" }]
 
 [licenses.private]
 ignore = true

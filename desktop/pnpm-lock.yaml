@@ -14,6 +14,9 @@ importers:
       globe.gl:
         specifier: ^2.46.2
         version: 2.46.2
+      satellite.js:
+        specifier: 5.0.0
+        version: 5.0.0
       three:
         specifier: 0.187.0
         version: 0.187.0
@@ -617,6 +620,9 @@ packages:
     engines: {node: '>=18.0.0', npm: '>=8.0.0'}
     hasBin: true
 
+  satellite.js@5.0.0:
+    resolution: {integrity: sha512-ie3yiJ2LJAJIhVUKdYhgp7V0btXKAMImDjRnuaNfJGl8rjwP2HwVIh4HLFcpiXYEiYwXc5fqh5+yZqCe6KIwWw==}
+
   simplesignal@2.1.7:
     resolution: {integrity: sha512-PEo2qWpUke7IMhlqiBxrulIFvhJRLkl1ih52Rwa+bPjzhJepcd4GIjn2RiQmFSx3dQvsEAgF0/lXMwMN7vODaA==}
 
@@ -1163,6 +1169,8 @@ snapshots:
       '@rollup/rollup-win32-x64-gnu': 4.67.5
       '@rollup/rollup-win32-x64-msvc': 4.67.5
       fsevents: 2.3.3
+
+  satellite.js@5.0.0: {}
 
   simplesignal@2.1.7: {}
 

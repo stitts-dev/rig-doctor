@@ -17,6 +17,7 @@ pub mod gain;
 pub mod game_ranges;
 pub mod geoip;
 pub mod helper_proto;
+pub mod home;
 pub mod matches;
 pub mod launchd;
 pub mod passport;
@@ -767,7 +768,21 @@ fn tailscale_peers() -> Result<Vec<TsPeer>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = tauri::Builder::default();
+    // One copy at a time: a second launch opens the window of the copy already running, then ends.
+    // A sign-in launch asks for no window. Left out of debug builds, which run beside the installed
+    // app. First, so a second copy ends before it starts anything else.
+    #[cfg(windows)]
+    let builder = if cfg!(debug_assertions) {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|a| a == panel::BACKGROUND_FLAG) {
+                let _ = wallpaper::wallpaper_open_app(app.clone());
+            }
+        }))
+    };
+    let builder = builder.plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_wallpaper::init());
     builder
@@ -782,10 +797,15 @@ pub fn run() {
             panel::start(app.handle());
             update::start(app.handle());
             wallpaper::start(app.handle());
-            // Started at sign-in for the panel's sake: keep the main window out of the way.
+            #[cfg(windows)]
+            if let Err(e) = wallpaper::tray(app.handle()) {
+                eprintln!("tray: {e}");
+            }
+            // Started at sign-in for the panel's sake: keep the main window out of the way. In
+            // wallpaper mode that is the tray; otherwise the taskbar.
             if std::env::args().any(|a| a == panel::BACKGROUND_FLAG) {
                 if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.minimize();
+                    let _ = if wallpaper::on(app.handle()) { main.hide() } else { main.minimize() };
                 }
             }
             // Fetch this month's database in the background when it is missing or stale.
@@ -809,10 +829,19 @@ pub fn run() {
             Ok(())
         })
         // The panel window has no close button and must not outlive the app: closing the main
-        // window ends everything.
+        // window ends everything. Except in wallpaper mode, where closing it only hides it: the
+        // desktop keeps running, and the tray brings the window back or quits.
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } if wallpaper::on(window.app_handle()) => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                tauri::WindowEvent::Destroyed => window.app_handle().exit(0),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -868,7 +897,13 @@ pub fn run() {
             wallpaper::wallpaper_status,
             wallpaper::wallpaper_set,
             wallpaper::wallpaper_active,
-            wallpaper::wallpaper_fit
+            wallpaper::wallpaper_fit,
+            wallpaper::wallpaper_open_app,
+            wallpaper::wallpaper_satellites,
+            wallpaper::wallpaper_satcat,
+            wallpaper::wallpaper_launches,
+            home::home_agents,
+            home::home_devices
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

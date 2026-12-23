@@ -6,12 +6,94 @@
     <title>Rig Doctor Wallpaper</title>
     <link rel="stylesheet" href="/src/style.css" />
     <style>
-      #globe { position: fixed; inset: 0; }
+      #globe, #home { position: fixed; inset: 0; transition: opacity 1.1s ease, transform 1.3s cubic-bezier(.6, 0, .2, 1); }
+      /* The home scene (src/home-scene.ts): the badge dives into this PC, and the globe gives way to it. */
+      #home { opacity: 0; pointer-events: none; transform: scale(0.7); }
+      body.in #globe { opacity: 0; pointer-events: none; transform: scale(2.4); }
+      body.in #home { opacity: 1; pointer-events: auto; transform: none; }
+      body.in .wp-region, body.in .wp-sat, body.in .float-tooltip-kap, body.in .wp-badge { opacity: 0 !important; pointer-events: none; }
+      .wp-badge { position: fixed; left: 28px; bottom: 96px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 7px 11px; background: rgba(0, 0, 0, 0.7); border: 1px solid var(--line-2); border-radius: 3px; color: var(--ink-2); font: 13px var(--sans); cursor: pointer; opacity: 0.8; transition: opacity .35s, color .12s, border-color .12s; }
+      .wp-badge[hidden] { display: none; }
+      .wp-badge:hover { opacity: 1; color: var(--ink); border-color: var(--ink-3); }
+      .wp-badge .need { color: var(--ink); }
+      .wp-badge .need::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 8px 1px 0; border-radius: 50%; background: var(--ink); }
+      .wp-badge .sep { color: var(--ink-3); }
+      .hs-back { position: fixed; left: 50%; top: 24px; transform: translateX(-50%); z-index: 6; padding: 7px 12px; background: rgba(0, 0, 0, 0.8); border: 1px solid var(--line-2); border-radius: 3px; color: var(--ink-2); font: 12px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; transition: color .12s, border-color .12s; }
+      .hs-back:hover { color: var(--ink); border-color: var(--ink-3); }
+      .hs-card { position: fixed; top: 84px; z-index: 5; width: 330px; max-height: calc(100vh - 220px); overflow: hidden; padding: 12px 14px 14px; background: rgba(0, 0, 0, 0.8); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; backdrop-filter: blur(6px); }
+      .hs-card[hidden] { display: none; }
+      .hs-agents { left: 28px; }
+      .hs-devices { right: 28px; width: 260px; }
+      .hs-card .k { font: 12px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
+      .hs-card .t { margin: 2px 0 10px; font: 600 16px var(--sans); color: var(--ink); }
+      .hs-row { padding: 7px 8px; margin: 0 -8px; border-radius: 3px; transition: background .45s ease; }
+      .hs-row.hot { background: #141414; }
+      .hs-row .n { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font: 13px var(--sans); color: var(--ink); }
+      .hs-row .n span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .hs-row .s { flex: none; font: 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+      .hs-row.need .s { color: var(--ink); }
+      .hs-row.need .s::before { content: "● "; }
+      .hs-row .q, .hs-more { margin-top: 2px; font: 13px var(--sans); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .hs-more { padding: 7px 0 0; }
+      .hs-tag { position: fixed; left: 0; top: 0; z-index: 4; padding: 2px 6px; font: 12px var(--mono); color: var(--ink-2); white-space: nowrap; pointer-events: none; transition: opacity .45s ease, color .45s ease; }
+      .hs-tag.agent { opacity: 0; }
+      .hs-tag.hot { color: var(--ink); opacity: 1; }
+
+      /* The menu: bottom right, above the taskbar and clear of windows parked along the top. Faint until the pointer comes near. */
+      .wp-menu { position: fixed; bottom: 96px; right: 24px; z-index: 5; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; opacity: 0.8; transition: opacity .35s; }
+      .wp-menu.near, .wp-menu.open, .wp-menu.hint { opacity: 1; }
+      .wp-handle { display: flex; align-items: center; gap: 8px; background: rgba(0, 0, 0, 0.7); border: 1px solid var(--line-2); border-radius: 3px; padding: 6px 10px; color: var(--ink-2); font: 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; cursor: pointer; transition: color .12s, border-color .12s; }
+      .wp-handle::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+      .wp-handle:hover, .wp-menu.open .wp-handle { color: var(--ink); border-color: var(--ink-3); }
+      .wp-panel { display: flex; flex-direction: column; min-width: 208px; padding: 6px; background: rgba(0, 0, 0, 0.86); border: 1px solid var(--line-2); border-radius: 4px; backdrop-filter: blur(8px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); }
+      .wp-panel[hidden] { display: none; }
+      .wp-panel .k { padding: 8px 8px 4px; font: 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); }
+      .wp-layers { display: flex; flex-direction: column; padding: 2px 0 4px 8px; }
+      .wp-layers[hidden] { display: none; }
+      .wp-panel [data-layers] { justify-content: space-between; color: var(--ink); }
+      .wp-panel .more::after { content: "+"; font: 13px var(--mono); color: var(--ink-2); }
+      .wp-panel [aria-expanded="true"] .more::after { content: "−"; }
+      .wp-panel .sep { height: 1px; margin: 6px 2px; background: var(--line-2); }
+      .wp-panel button { display: flex; align-items: center; gap: 10px; padding: 8px 8px; background: transparent; border: 0; border-radius: 3px; color: var(--ink-2); font: 13px var(--sans); text-align: left; cursor: pointer; transition: background .1s, color .1s; }
+      .wp-panel button:hover { background: #111111; color: var(--ink); }
+      .wp-panel .box { flex: none; width: 10px; height: 10px; border: 1px solid #6a6a6a; border-radius: 2px; }
+      .wp-panel button[aria-checked="true"] { color: var(--ink); }
+      .wp-panel button[aria-checked="true"] .box { background: #c8c8c8; border-color: #c8c8c8; }
+
+      /* The globe's own hover text (this PC, an arc, a route leg) is pinned top left as a card over the picture, never placed in or beside it. */
+      .float-tooltip-kap { position: fixed !important; left: 28px !important; top: 28px !important; transform: none !important; z-index: 4; max-width: 480px !important; padding: 0 !important; background: none !important; }
+      .float-tooltip-kap .tooltip { padding: 10px 12px; font-size: 13px; background: rgba(0, 0, 0, 0.82); border-color: rgba(255, 255, 255, 0.16); border-radius: 4px; animation: wp-in .45s ease; }
+      @keyframes wp-in { from { opacity: 0; } }
+
+      /* What the lit region has to do with this PC. Bottom left, above the badge and clear of the taskbar. */
+      .wp-region { position: fixed; left: 28px; bottom: 144px; z-index: 4; min-width: 260px; max-width: 480px; padding: 10px 12px 11px; background: rgba(0, 0, 0, 0.82); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .45s ease, transform .45s ease; }
+      .wp-region.on { opacity: 1; transform: none; }
+      /* What is known about the satellite under the pointer, beside it. Moved by the page as the satellite moves. */
+      .wp-sat { position: fixed; left: 0; top: 0; z-index: 4; width: 360px; padding: 10px 12px 11px; background: rgba(0, 0, 0, 0.82); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); pointer-events: none; opacity: 0; transition: opacity .45s ease; }
+      .wp-sat.on { opacity: 1; }
+      .wp-sat .k { font: 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
+      .wp-sat .t { margin: 1px 0 6px; font: 600 16px var(--sans); color: var(--ink); }
+      .wp-sat .d { margin: 0 0 9px; font: 13px/1.45 var(--sans); color: var(--ink-2); }
+      .wp-sat .r { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: baseline; gap: 12px; font: 13px/1.5 var(--sans); color: var(--ink); }
+      .wp-sat .r .m { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+      .wp-region .k { font: 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
+      .wp-region .t { margin: 1px 0 6px; font: 600 16px var(--sans); color: var(--ink); }
+      .wp-region .h { margin-top: 5px; font: 13px var(--sans); color: var(--ink-2); }
+      .wp-region .r { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: baseline; gap: 12px; font: 14px var(--sans); color: var(--ink); white-space: nowrap; }
+      .wp-region .r span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .wp-region .r .m { font: 13px var(--mono); color: var(--ink-2); }
+      @media (prefers-reduced-motion: reduce) { #globe, #home, .wp-menu, .wp-region, .wp-sat, .wp-badge, .hs-row, .hs-tag { transition: none; } .float-tooltip-kap .tooltip { animation: none; } }
     </style>
   </head>
   <body>
-    <!-- The desktop wallpaper: the globe and this PC's live connections, nothing else. -->
+    <!-- The desktop wallpaper: the globe, this PC's live connections, and a menu for its layers. -->
     <div id="globe"></div>
+    <div id="home"></div>
+    <button class="wp-badge" id="badge" type="button" hidden></button>
+    <div id="menu" class="wp-menu">
+      <button class="wp-handle" type="button" data-handle aria-expanded="false" aria-controls="menu-panel">Rig Doctor</button>
+      <div class="wp-panel" id="menu-panel" data-panel hidden></div>
+    </div>
     <script type="module" src="/src/wallpaper.ts"></script>
   </body>
 </html>
