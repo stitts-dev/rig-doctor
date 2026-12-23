@@ -32,6 +32,8 @@ tauri-plugin-updater = "2"
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-wallpaper = "5"
 as-wallpaper = "1"
+# A second launch opens the running copy's window instead of starting another (src/lib.rs).
+tauri-plugin-single-instance = "2"
 # The home scene's device list (src/home.rs): the system's neighbour table, read without starting a program.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_UI_WindowsAndMessaging"] }
 

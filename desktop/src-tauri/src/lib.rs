@@ -768,7 +768,21 @@ fn tailscale_peers() -> Result<Vec<TsPeer>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = tauri::Builder::default();
+    // One copy at a time: a second launch opens the window of the copy already running, then ends.
+    // A sign-in launch asks for no window. Left out of debug builds, which run beside the installed
+    // app. First, so a second copy ends before it starts anything else.
+    #[cfg(windows)]
+    let builder = if cfg!(debug_assertions) {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|a| a == panel::BACKGROUND_FLAG) {
+                let _ = wallpaper::wallpaper_open_app(app.clone());
+            }
+        }))
+    };
+    let builder = builder.plugin(tauri_plugin_opener::init()).plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_wallpaper::init());
     builder
