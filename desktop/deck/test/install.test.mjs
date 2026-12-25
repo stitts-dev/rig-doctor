@@ -63,7 +63,10 @@ test("second_run_keeps_one_scene_and_token", (t) => {
   const token = () => fs.readFileSync(path.join(o.appDir, "deck.json"), "utf8");
   install(o);
   const first = token();
+  const scene = path.join(o.dockDir, "profiles", SCENE, "manifest.json");
+  fs.writeFileSync(scene, '{"Name":"moved around"}');
   install({ ...o, now: new Date(Date.now() + 1000) });
+  assert.equal(fs.readFileSync(scene, "utf8"), '{"Name":"moved around"}');
   assert.equal(token(), first);
   assert.equal(profiles().length, 2);
 });

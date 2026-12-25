@@ -74,7 +74,8 @@
     if (polling || !keys.size) return;
     polling = true;
     try {
-      state = await ask("/state", "GET", 2000);
+      const answer = await ask("/state", "GET", 2000);
+      state = keys.size ? answer : null;
     } catch {
       state = null;
     }
@@ -117,7 +118,11 @@
       render();
       void poll();
     },
-    willDisappear: ({ context }) => keys.delete(context),
+    willDisappear({ context }) {
+      keys.delete(context);
+      // Nothing is asked while no key shows, so what is known now would be old by the next time.
+      if (!keys.size) state = null;
+    },
     keyDown({ context }) {
       const key = keys.get(context);
       if (key) key.down = Date.now();

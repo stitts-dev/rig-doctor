@@ -54,6 +54,12 @@ fn fresh(snap: &Snapshot) -> bool {
     snap.age_ms <= STALE_MS
 }
 
+/// The page after the one asked for last. The panel says what it shows only once a second, so a
+/// quick second press steps on from the held page, not from what is still on screen.
+fn next_page(hold: Option<Page>, shown: Page) -> Page {
+    hold.unwrap_or(shown).next()
+}
+
 /// What the keys show. `claude` is sessions waiting, then working.
 pub fn state_of(snap: &Snapshot, shown: Page, claude: (usize, usize), race: Option<&MatchRace>) -> Value {
     let line = &snap.line;
@@ -71,7 +77,7 @@ pub fn state_of(snap: &Snapshot, shown: Page, claude: (usize, usize), race: Opti
             "cpu_pct": snap.cpu_pct,
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
-        "panel": fresh(snap).then(|| json!({ "page": shown, "held": snap.hold.is_some() })),
+        "panel": fresh(snap).then(|| json!({ "page": snap.hold.unwrap_or(shown), "held": snap.hold.is_some() })),
         "claude": { "waiting": claude.0, "working": claude.1 },
         // A relay's saved name can be anything, so only which kind of path won is passed on.
         "route": race.map(|r| json!({
@@ -253,7 +259,11 @@ impl Host for App {
         Some(match path {
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
             "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
-            "/panel/next" => self.hold(|p| Ok(Some(p.shown.lock().map_err(|e| e.to_string())?.next()))),
+            "/panel/next" => self.hold(|p| {
+                let held = *p.hold.lock().map_err(|e| e.to_string())?;
+                let shown = *p.shown.lock().map_err(|e| e.to_string())?;
+                Ok(Some(next_page(held, shown)))
+            }),
             "/panel/auto" => self.hold(|_| Ok(None)),
             "/claude" => open_claude(),
             "/open" => crate::wallpaper::wallpaper_open_app(self.app.clone()).map(|_| json!({ "ok": true })),
@@ -405,6 +415,14 @@ mod tests {
         assert_eq!(alert(Some(60.0), Some(25.0)), true);
         assert_eq!(alert(Some(54.0), Some(25.0)), false);
         assert_eq!(alert(None, Some(25.0)), true);
+    }
+
+    #[test]
+    fn quick_presses_step_from_the_held_page() {
+        let first = next_page(None, Page::Clock);
+        assert_eq!((first, next_page(Some(first), Page::Clock)), (Page::Net, Page::Sys));
+        let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
+        assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
     }
 
     #[test]

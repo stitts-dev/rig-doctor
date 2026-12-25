@@ -2,7 +2,7 @@
 // use. Existing scenes are backed up and never edited.
 //
 //   node desktop/deck/install.mjs --dry-run   say what would be written
-//   node desktop/deck/install.mjs             install, or update
+//   node desktop/deck/install.mjs             install, or update the plugin (a scene already there is kept)
 //   node desktop/deck/install.mjs --remove    take it all out again
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -43,7 +43,7 @@ export function install({ dockDir, appDir, paths, running, dryRun, now = new Dat
   const lines = [
     `Back up scenes to  ${backup}`,
     `Add the plugin     ${at.plugin}`,
-    `Add one scene      ${at.scene}`,
+    fs.existsSync(at.scene) ? `Keep your scene    ${at.scene}` : `Add one scene      ${at.scene}`,
     `Port and token     ${at.settings}`,
     ...missing.map((name) => `Not found, so its key stays empty: ${name}`),
   ];
@@ -58,13 +58,15 @@ export function install({ dockDir, appDir, paths, running, dryRun, now = new Dat
   fs.cpSync(path.join(HERE, PLUGIN), at.plugin, { recursive: true });
   fs.writeFileSync(path.join(at.plugin, "config.js"), `window.RIG_DOCTOR = ${JSON.stringify(set)};\n`);
 
-  fs.rmSync(at.scene, { recursive: true, force: true });
-  fs.cpSync(path.join(HERE, "icons"), path.join(at.scene, "Images"), { recursive: true });
-  fs.writeFileSync(path.join(at.scene, "manifest.json"), scene);
+  // Its keys may have been moved around in VSD Craft since, so a scene already there is left alone.
+  if (!fs.existsSync(at.scene)) {
+    fs.cpSync(path.join(HERE, "icons"), path.join(at.scene, "Images"), { recursive: true });
+    fs.writeFileSync(path.join(at.scene, "manifest.json"), scene);
+  }
 
   fs.mkdirSync(appDir, { recursive: true });
   fs.writeFileSync(at.settings, JSON.stringify(set));
-  return lines;
+  return [...lines, "Restart Rig Doctor, then open VSD Craft and pick the Rig Doctor scene."];
 }
 
 export function remove({ dockDir, appDir, running }) {
