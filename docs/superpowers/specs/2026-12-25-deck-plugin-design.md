@@ -1,0 +1,66 @@
+# Deck plugin design
+
+Approved in conversation 2026-12-25 (approach A, six live keys). Items marked **[call]** are the author's, not the owner's.
+
+## Why
+
+The owner has a VSD Inside M18 deck (USB 5548:1000; 15 screen keys in 5x3, three plain buttons below) beside the mini screen running the Rig Doctor panel. The panel has no touch, so nothing can steer it. The deck becomes the controls and the panel the readout. Built for the owner's desk first, kept shippable.
+
+## Approaches
+
+| | Trade-off |
+|---|---|
+| **A. A plugin inside VSD Craft (picked)** | Live keys, stock actions keep working; VSD Craft must be running |
+| B. Stock VSD Craft actions only | Quickest, no live data |
+| C. Rig Doctor drives the deck over USB | Full control, but replaces VSD Craft and means rebuilding media, hotkeys and an editor |
+
+## Layout: scene "Rig Doctor"
+
+| | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| Live | Claude | Ping | GPU / CPU | Mini screen | Best route |
+| Apps | League | Steam | Discord | Chrome | Warp |
+| Media | Previous | Play/Pause | Next | Screenshot | Lag marker |
+| Buttons | Volume down | Mute | Volume up | | |
+
+**[call]** Lag marker takes the bottom-right corner, so it can be found by feel mid-game. Lock PC is dropped (Win+L does it). Opening Rig Doctor is a hold on Best route.
+
+## Live keys
+
+A hold is 600 ms or longer. **[call]**
+
+| Key | Shows | Press | Hold |
+|---|---|---|---|
+| Claude | Count waiting, count working; white key when any wait | Opens Claude | - |
+| Ping | Last reply in ms; white key on a spike, a lost echo or offline | Panel shows Network | - |
+| GPU / CPU | GPU °C and CPU %; white key at 85 °C | Panel shows Hardware | - |
+| Mini screen | Page on screen, and "Auto" or "Held" | Next page, held | Back to Auto |
+| Best route | Path that measures faster in match logs, or "Not enough matches" | Light ping check of the path in use, shown for 10 s | Opens Rig Doctor |
+| Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes | Opens the folder of marks |
+
+- Spike **[call]**: last reply is 30 ms or more above the one-minute average.
+- **Change from the conversation:** a full direct-vs-relay test has to switch the tunnel, which raises the Windows admin prompt. So Best route never runs one. It shows the verdict from matches already logged, and a press only pings the current path.
+- A held page still gives way to the panel's own problem pages (offline, GPU hot). A hold is not kept across an app restart.
+- A lag mark is one JSON line in `lag-marks.jsonl` in the app's data folder: time, game, ping history, jitter, loss, in-game numbers, GPU, CPU. No addresses.
+
+## How it connects
+
+VSD Craft runs the plugin's page, which polls Rig Doctor once a second on `127.0.0.1:47616` and draws the keys.
+
+- The listener starts only when `deck.json` exists in the app's data folder. The install script makes it, so players without a deck never get an open port.
+- Every request needs the random token from `deck.json`. A website open in a browser can reach localhost, so without the token it gets 403 and nothing happens.
+- Replies hold no IP address, session name or session text: only counts and measurements.
+- No route can switch the tunnel.
+- Rig Doctor closed or the numbers stale: dashes, never old numbers. Reconnects by itself.
+
+## Look
+
+Black key, white ink, grey #7a7a7a for labels, inverted for alerts. No other colour. Static icons for the app and media keys match.
+
+## Install
+
+A script, run by the owner: closes nothing itself, refuses while VSD Craft runs, backs up the profiles folder first, adds the plugin and one new scene, and touches no existing scene. `--dry-run` prints what it would write. `--remove` takes both out again.
+
+## Not in this version
+
+Match, Clip, Wallpaper, automatic scene change on game start, Game and Work modes, Queue pop, relay on/off, light bars, an installer for other players.
