@@ -745,7 +745,7 @@ export class RouteGlobe {
     this.centreOn(pov, lat, lng, reduceMotion() ? 0 : 900);
   }
 
-  /** Stops every bit of drawing (the wallpaper while a window covers it), or starts it again. */
+  /** Stops every bit of drawing (while the window can't be seen), or starts it again. */
   setPaused(paused: boolean): void {
     if (paused === this.paused) return;
     this.paused = paused;
@@ -754,6 +754,13 @@ export class RouteGlobe {
       this.g.resumeAnimation();
       this.pulseHome();
     }
+  }
+
+  /** Pixels drawn per CSS pixel, and how fast a dragged globe settles (per frame). See perf.ts. */
+  setDrawing(ratio: number, damping: number): void {
+    (this.g.controls() as unknown as { dampingFactor: number }).dampingFactor = damping;
+    this.g.renderer().setPixelRatio(ratio);
+    this.g.postProcessingComposer().setPixelRatio(ratio);
   }
 
   toggleSpin(): boolean {

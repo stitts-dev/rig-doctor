@@ -1,7 +1,10 @@
+import "./frames";
 import { createBackend, type Backend } from "./backend";
 import { mountBilling, type BillingUi } from "./billing";
 import { mountMiniScreen } from "./miniscreen";
 import { mountWallpaperMode } from "./wallpapermode";
+import { mountPerf } from "./perf";
+import { mountWorld, type World } from "./world";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { mountUpdate } from "./update";
 import { mountTitlebar } from "./titlebar";
@@ -138,14 +141,57 @@ let api: Backend;
 
 const globe = new RouteGlobe($("globe"));
 
+/** The wallpaper's layers, home scene and menu, on this globe too. */
+let world: World | null = null;
+
+/** The globe turns or stops, from the header's Spin or the menu's own switch. Both show it. */
+function spin(): boolean {
+  const on = globe.toggleSpin();
+  $("viewSpin").setAttribute("aria-pressed", String(on));
+  world?.refill();
+  return on;
+}
+
+/** The views that draw their own picture on the globe or shrink it. */
+const OWN_VIEWS = ["race-open", "passport-open", "gainmap-open", "proof-open", "peak-open"];
+
+async function mountLiveWorld(): Promise<void> {
+  const wallpaper = mountWallpaperMode(api, document.getElementById("wallpaperMode")!, () => world?.refill());
+  mountPerf(document.getElementById("perf")!, wallpaper.supported);
+  const canShow = await wallpaper.supported;
+  world = mountWorld({
+    globe,
+    globeEl: $("globe"),
+    homeEl: $("home"),
+    badge: $<HTMLButtonElement>("badge"),
+    menu: $("menu"),
+    call: api.call,
+    app: { spinning: () => $("viewSpin").getAttribute("aria-pressed") === "true", spin, wallpaper: canShow ? wallpaper : undefined },
+  });
+  const stage = $("stage");
+  const aside = (): void => {
+    const on = OWN_VIEWS.some((c) => stage.classList.contains(c));
+    document.body.classList.toggle("aside", on);
+    world!.setAside(on);
+  };
+  new MutationObserver(aside).observe(stage, { attributes: true, attributeFilter: ["class"] });
+  aside();
+}
+
 /**
- * Stops the globe drawing while the window is minimized. A minimized window still gets every
- * frame, so without this the app started with Windows would draw all day behind a game.
+ * Stops the globe and its layers while the window is minimized. A minimized window still gets every
+ * frame, so without this the app started with Windows would draw all day behind a game. A hidden
+ * window counts too: the backend minimizes it before hiding it.
  */
 function pauseWhileMinimized(): void {
-  if (!("__TAURI_INTERNALS__" in window)) return;
+  if (!("__TAURI_INTERNALS__" in window)) return world?.setActive(true);
   const win = getCurrentWindow();
-  const sync = async (): Promise<void> => globe.setPaused(await win.isMinimized());
+  const sync = async (): Promise<void> => {
+    const seen = !(await win.isMinimized());
+    // Seen again, the world decides: the globe stays still behind an open home scene.
+    if (!seen || !world) globe.setPaused(!seen);
+    world?.setActive(seen);
+  };
   // The window can report its old state for a moment while it is still changing size.
   void win.onResized(() => {
     void sync();
@@ -2731,7 +2777,7 @@ function wireUi(): void {
   procsEl.addEventListener("mouseleave", () => hoverTo(null));
   $("viewHome").addEventListener("click", () => state.home && globe.flyTo(state.home.lat, state.home.lng, 1.3, 900, 16));
   $("viewFit").addEventListener("click", () => (state.gainMap.open ? fitGainMap() : state.passport.open ? fitPassport() : state.race.open ? fitRace() : globe.fitPoints(routePoints(selectedTrace()))));
-  $("viewSpin").addEventListener("click", (e) => (e.currentTarget as HTMLButtonElement).setAttribute("aria-pressed", String(globe.toggleSpin())));
+  $("viewSpin").addEventListener("click", () => void spin());
   $("viewRace").addEventListener("click", () => toggleRace());
   $("viewPassport").addEventListener("click", () => togglePassport());
   $("viewGainMap").addEventListener("click", () => toggleGainMap());
@@ -2851,7 +2897,7 @@ async function boot(): Promise<void> {
   // billing there is no refund to decide, so the card stays out of the Relay section.
   billingUi = mountBilling(api, document.getElementById("billing")!, { monthCard });
   mountMiniScreen(api, document.getElementById("miniScreen")!);
-  mountWallpaperMode(api, document.getElementById("wallpaperMode")!);
+  await mountLiveWorld();
   mountUpdate(api, document.getElementById("update")!);
   mountTitlebar(document.getElementById("top")!, document.getElementById("winControls")!);
   pauseWhileMinimized();
@@ -2866,6 +2912,7 @@ async function boot(): Promise<void> {
     if (g?.lat != null && g.lon != null) {
       state.home = { lat: g.lat, lng: g.lon, label: [g.city, g.regionName].filter(Boolean).join(", ") || "Home" };
       globe.flyTo(state.home.lat, state.home.lng, 1.3, 0, 16);
+      world?.setHome(state.home);
     }
   } catch (e) {
     setStatus(`home location unavailable: ${String(e)}`);

@@ -466,6 +466,10 @@ function mockBackend(): Backend {
           return undefined as T;
         case "geolocate":
           return (args.ips as string[]).map(geoOf) as T;
+        case "home_agents":
+          return [{ name: "fix-tests", project: "example", state: "working", said: "" }, { name: "docs", project: "example", state: "waiting", said: args.said ? "Ready for a look." : "" }] as T;
+        case "home_devices":
+          return [{ name: "This PC", self: true, router: false, named: true }, { name: "Router", self: false, router: true, named: true }, { name: "Phone", self: false, router: false, named: true }] as T;
         case "ping_stats": {
           const avg = PING[args.host as string] ?? null;
           return { host: args.host, sent: 10, received: avg == null ? 0 : 10, min: avg, avg, max: avg, p95: avg, jitter: avg == null ? null : 2.1 } as PingStats as T;

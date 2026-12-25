@@ -802,10 +802,14 @@ pub fn run() {
                 eprintln!("tray: {e}");
             }
             // Started at sign-in for the panel's sake: keep the main window out of the way. In
-            // wallpaper mode that is the tray; otherwise the taskbar.
+            // wallpaper mode that is the tray; otherwise the taskbar. Minimized before it is hidden,
+            // because the page stops drawing its globe only when the window is minimized.
             if std::env::args().any(|a| a == panel::BACKGROUND_FLAG) {
                 if let Some(main) = app.get_webview_window("main") {
-                    let _ = if wallpaper::on(app.handle()) { main.hide() } else { main.minimize() };
+                    let _ = main.minimize();
+                    if wallpaper::on(app.handle()) {
+                        let _ = main.hide();
+                    }
                 }
             }
             // Fetch this month's database in the background when it is missing or stale.
@@ -838,6 +842,8 @@ pub fn run() {
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } if wallpaper::on(window.app_handle()) => {
                     api.prevent_close();
+                    // Minimized first, so its globe stops drawing (see setup).
+                    let _ = window.minimize();
                     let _ = window.hide();
                 }
                 tauri::WindowEvent::Destroyed => window.app_handle().exit(0),
