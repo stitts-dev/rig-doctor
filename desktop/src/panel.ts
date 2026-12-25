@@ -40,6 +40,8 @@ interface Snapshot {
   down_mbps: number;
   up_mbps: number;
   ingame: InGame | null;
+  /** The page a deck key is holding, or null while pages change by themselves. */
+  hold: Page | null;
   age_ms: number;
 }
 
@@ -105,7 +107,7 @@ function show(page: Page, pages: Page[]): void {
   [...dots.children].forEach((d, i) => d.classList.toggle("on", pages[i] === page));
 }
 
-/** Picks the page to show now: a problem's page first, else the mode's rotation. */
+/** Picks the page to show now: a problem's page first, then one held from the deck, else the mode's rotation. */
 function advance(snap: Snapshot | null): void {
   const next = snap?.mode ?? "idle";
   if (next !== mode) {
@@ -120,7 +122,7 @@ function advance(snap: Snapshot | null): void {
   }
   const pages = rotation.map(([p]) => p);
   const pinned: Page | null = snap && !snap.line.online ? "net" : snap?.gpu && snap.gpu.temp_c >= GPU_HOT_C ? "sys" : null;
-  show(pinned ?? rotation[step][0], pages);
+  show(pinned ?? snap?.hold ?? rotation[step][0], pages);
 }
 
 // ---------- rendering ----------
@@ -177,7 +179,7 @@ function render(snap: Snapshot): void {
 
   // Header and footer: what the panel is reacting to.
   text("ctx", idle ? (shown === "clock" ? dateLine() : (snap.focus ?? "Desktop")) : (snap.game ?? "Game"));
-  text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : "");
+  text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
 
   // Clock page strip.
   if (line.online) unit("idlePing", ms(line.avg_ms), "ms");
@@ -245,7 +247,7 @@ async function poll(): Promise<void> {
   if (busy) return;
   busy = true;
   try {
-    const snap = await invoke<Snapshot>("panel_snapshot");
+    const snap = await invoke<Snapshot>("panel_snapshot", { shown });
     // A sampler that has stopped writing leaves old numbers behind: treat them as no data.
     last = snap.age_ms <= STALE_MS ? snap : null;
   } catch {

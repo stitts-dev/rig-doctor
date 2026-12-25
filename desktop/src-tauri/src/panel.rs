@@ -11,7 +11,7 @@
 //! Windows only for now: the foreground window and ICMP calls are Win32. Elsewhere `start` does
 //! nothing and the window is never made.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -97,8 +97,30 @@ pub struct Snapshot {
     pub down_mbps: f64,
     pub up_mbps: f64,
     pub ingame: Option<InGame>,
+    /// The page a deck key is holding on screen. None while the pages change by themselves.
+    pub hold: Option<Page>,
     /// Milliseconds since the sampler last finished a pass. Large means the numbers are stale.
     pub age_ms: u64,
+}
+
+/// The panel's pages, in the order a deck key steps through them.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Page {
+    #[default]
+    Clock,
+    Net,
+    Sys,
+}
+
+impl Page {
+    pub fn next(self) -> Page {
+        match self {
+            Page::Clock => Page::Net,
+            Page::Net => Page::Sys,
+            Page::Sys => Page::Clock,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -107,6 +129,10 @@ pub struct Panel {
     pub active: AtomicBool,
     snap: Mutex<Snapshot>,
     ticked: Mutex<Option<Instant>>,
+    /// Set by a deck key (src/deck.rs); lasts until it is cleared or the app closes.
+    pub hold: Mutex<Option<Page>>,
+    /// The page the panel last said it was showing.
+    pub shown: Mutex<Page>,
 }
 
 // ---------- pure parts ----------
@@ -303,12 +329,22 @@ pub fn ingame_of(samples: &[crate::matches::NetSample]) -> Option<InGame> {
 
 // ---------- the command ----------
 
-#[tauri::command]
-pub async fn panel_snapshot(app: AppHandle) -> Result<Snapshot, String> {
-    use tauri::Manager;
-    let panel = app.state::<Arc<Panel>>().inner().clone();
+/// The newest snapshot, with its age and any held page filled in.
+pub fn read(panel: &Panel) -> Result<Snapshot, String> {
     let mut snap = panel.snap.lock().map_err(|e| e.to_string())?.clone();
     snap.age_ms = panel.ticked.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_millis() as u64);
+    snap.hold = *panel.hold.lock().map_err(|e| e.to_string())?;
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snapshot, String> {
+    use tauri::Manager;
+    let panel = app.state::<Arc<Panel>>().inner().clone();
+    if let Some(page) = shown {
+        *panel.shown.lock().map_err(|e| e.to_string())? = page;
+    }
+    let mut snap = read(&panel)?;
     if snap.mode == "game" && snap.league {
         let dir = crate::app_dir(&app);
         snap.ingame = crate::relay::blocking(move || Ok(crate::matches::live(&dir))).await?.and_then(|m| ingame_of(&m.samples));
@@ -774,6 +810,7 @@ mod win {
                 down_mbps: round1(down as f64 * 8.0 / 1e6 / secs),
                 up_mbps: round1(up as f64 * 8.0 / 1e6 / secs),
                 ingame: None,
+                hold: None,
                 age_ms: 0,
             };
             *panel.snap.lock().unwrap() = snap;
@@ -787,6 +824,19 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_next_cycles() {
+        assert_eq!([Page::Clock.next(), Page::Net.next(), Page::Sys.next()], [Page::Net, Page::Sys, Page::Clock]);
+    }
+
+    #[test]
+    fn read_carries_the_hold() {
+        let panel = Panel::default();
+        assert_eq!(read(&panel).unwrap().hold, None);
+        *panel.hold.lock().unwrap() = Some(Page::Net);
+        assert_eq!(serde_json::to_value(read(&panel).unwrap()).unwrap()["hold"], "net");
+    }
 
     #[test]
     fn line_stats_over_replies_and_losses() {
