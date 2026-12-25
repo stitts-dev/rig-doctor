@@ -4,7 +4,6 @@
   const DASH = "–";
   /** A press this long is a hold. */
   const HOLD_MS = 600;
-  const PAGE = { clock: "Clock", net: "Network", sys: "Hardware" };
 
   const n = (v) => (v == null ? DASH : String(Math.round(v)));
   const clock = (at) => {
@@ -14,7 +13,8 @@
 
   /**
    * A key's text. `state` is the app's last answer, or null when it didn't answer. `local` holds
-   * what a press brought back for a moment: `marked` (a time) and `check` ({path, ms}, or "busy").
+   * what a press brought back for a moment: `marked` (a time) `check` ({path, ms}, or "busy"),
+   * and `seen`, when the newest waiting Claude session you already know about began to wait.
    */
   function face(kind, state, local = {}) {
     const f = (label, value, sub = "", invert = false) => ({ label, value, sub, invert });
@@ -22,22 +22,26 @@
       case "claude": {
         const c = state?.claude;
         if (!c) return f("Claude", DASH);
-        if (c.waiting) return f("Claude", String(c.waiting), "waiting", true);
+        if (c.waiting) return f("Claude", String(c.waiting), "waiting", c.since > local.seen);
         return c.working ? f("Claude", String(c.working), "working") : f("Claude", "0", "idle");
       }
+      // The mini screen shows the numbers. These keys only bring up its pages, and speak up when
+      // something is wrong, so nothing is on both screens.
       case "ping": {
         const p = state?.ping;
-        if (!p) return f("Ping", DASH);
-        return p.online ? f("Ping", n(p.ms), p.ms == null ? "lost" : "ms", p.alert) : f("Ping", "OFF", "no internet", true);
+        if (!p) return f("Show", DASH);
+        if (!p.alert) return f("Show", "Network");
+        return f("Network", !p.online ? "Off" : p.ms == null ? "Lost" : "Spike", "", true);
       }
       case "hw": {
         const h = state?.hw;
-        if (!h) return f("GPU", DASH);
-        return f("GPU", h.gpu_c == null ? DASH : `${h.gpu_c}°`, `CPU ${n(h.cpu_pct)}%`, h.hot);
+        if (!h) return f("Show", DASH);
+        return h.hot ? f("GPU", "Hot", "", true) : f("Show", "Hardware");
       }
       case "panel": {
         const p = state?.panel;
-        return p ? f("Screen", PAGE[p.page] ?? DASH, p.held ? "Held" : "Auto") : f("Screen", DASH);
+        if (!p) return f("Screen", DASH);
+        return p.held ? f("Screen", "Held", "hold for auto") : f("Screen", "Auto", "tap for next");
       }
       case "route": {
         if (local.check === "busy") return f("Route", "…", "checking");

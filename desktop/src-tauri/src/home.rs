@@ -23,6 +23,9 @@ pub struct Agent {
     pub state: &'static str,
     /// The last line it said, for a waiting session. Empty when it can't be read.
     pub said: String,
+    /// When it last changed state, in Unix milliseconds. For the deck (src/deck.rs), not the page.
+    #[serde(skip)]
+    pub since: u64,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -72,6 +75,7 @@ pub fn agent_from(session: &Value, running_since: Option<u64>, now_ms: u64, tail
         project,
         state,
         said: if state == "waiting" { last_said(tail) } else { String::new() },
+        since: changed,
     })
 }
 

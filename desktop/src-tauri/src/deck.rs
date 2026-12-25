@@ -60,8 +60,21 @@ fn next_page(hold: Option<Page>, shown: Page) -> Page {
     hold.unwrap_or(shown).next()
 }
 
-/// What the keys show. `claude` is sessions waiting, then working.
-pub fn state_of(snap: &Snapshot, shown: Page, claude: (usize, usize), race: Option<&MatchRace>) -> Value {
+/// How many Claude sessions wait and work, and when the newest of the waiting ones began to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sessions {
+    waiting: usize,
+    working: usize,
+    since: Option<u64>,
+}
+
+fn sessions_of(all: &[crate::home::Agent]) -> Sessions {
+    let waiting = || all.iter().filter(|a| a.state == "waiting");
+    Sessions { waiting: waiting().count(), working: all.iter().filter(|a| a.state == "working").count(), since: waiting().map(|a| a.since).max() }
+}
+
+/// What the keys show.
+pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&MatchRace>) -> Value {
     let line = &snap.line;
     let spike = match (line.last_ms, line.avg_ms) {
         (Some(last), Some(avg)) => last >= avg + SPIKE_MS,
@@ -78,7 +91,7 @@ pub fn state_of(snap: &Snapshot, shown: Page, claude: (usize, usize), race: Opti
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
         "panel": fresh(snap).then(|| json!({ "page": snap.hold.unwrap_or(shown), "held": snap.hold.is_some() })),
-        "claude": { "waiting": claude.0, "working": claude.1 },
+        "claude": { "waiting": claude.waiting, "working": claude.working, "since": claude.since },
         // A relay's saved name can be anything, so only which kind of path won is passed on.
         "route": race.map(|r| json!({
             "best": if r.pick.id == "direct" { "direct" } else { "relay" },
@@ -191,7 +204,7 @@ fn cached<T: Clone>(slot: &Cached<T>, every: Duration, make: impl FnOnce() -> T)
 struct App {
     app: AppHandle,
     dir: PathBuf,
-    agents: Cached<(usize, usize)>,
+    agents: Cached<Sessions>,
     race: Cached<Option<MatchRace>>,
     checking: AtomicBool,
 }
@@ -242,11 +255,7 @@ impl Host for App {
         let panel = self.app.state::<Arc<Panel>>();
         let snap = crate::panel::read(&panel)?;
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
-        let agents = cached(&self.agents, AGENTS_EVERY, || {
-            let all = crate::home::agents(false);
-            let count = |state: &str| all.iter().filter(|a| a.state == state).count();
-            (count("waiting"), count("working"))
-        })?;
+        let agents = cached(&self.agents, AGENTS_EVERY, || sessions_of(&crate::home::agents(false)))?;
         let race = cached(&self.race, RACE_EVERY, || {
             let relays = crate::relay::list(&self.dir).ok()?;
             Some(crate::route_auto::race(&crate::matches::read_log(&self.dir), &crate::route_auto::candidates(&relays)))
@@ -345,7 +354,7 @@ mod tests {
     }
 
     fn state(s: &Snapshot) -> Value {
-        state_of(s, Page::Clock, (1, 2), None)
+        state_of(s, Page::Clock, Sessions { waiting: 1, working: 2, since: Some(5) }, None)
     }
 
     #[test]
@@ -423,6 +432,14 @@ mod tests {
         assert_eq!((first, next_page(Some(first), Page::Clock)), (Page::Net, Page::Sys));
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
         assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
+    }
+
+    #[test]
+    fn since_is_the_newest_waiting_session() {
+        let agent = |state, since| crate::home::Agent { name: "n".into(), project: "p".into(), state, said: String::new(), since };
+        let s = sessions_of(&[agent("waiting", 10), agent("waiting", 30), agent("working", 99), agent("idle", 98)]);
+        assert_eq!(s, Sessions { waiting: 2, working: 1, since: Some(30) });
+        assert_eq!(sessions_of(&[agent("working", 99)]).since, None);
     }
 
     #[test]

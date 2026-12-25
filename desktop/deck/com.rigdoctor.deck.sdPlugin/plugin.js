@@ -77,6 +77,8 @@
     try {
       const answer = await ask("/state", "GET", 2000);
       state = keys.size ? answer : null;
+      // Sessions already waiting when the deck starts are not news.
+      local.seen ??= answer.claude.since ?? 0;
     } catch {
       state = null;
     }
@@ -99,6 +101,10 @@
     if (!path || (path === "/check" && local.check === "busy")) return;
     if (path === "/check") {
       local.check = "busy";
+      render();
+    }
+    if (kind === "claude" && state?.claude.since) {
+      local.seen = Math.max(local.seen ?? 0, state.claude.since);
       render();
     }
     try {

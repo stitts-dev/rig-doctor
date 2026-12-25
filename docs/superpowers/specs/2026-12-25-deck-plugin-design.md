@@ -27,14 +27,14 @@ The owner has a VSD Inside M18 deck (USB 5548:1000; 15 screen keys in 5x3, three
 
 ## Live keys
 
-A hold is 600 ms or longer. **[call]**
+A hold is 600 ms or longer. **[call]** No key repeats what the mini screen shows (owner, after seeing it on the desk).
 
 | Key | Shows | Press | Hold |
 |---|---|---|---|
-| Claude | Count waiting, count working; white key when any wait | Opens Claude | - |
-| Ping | Last reply in ms; white key on a spike, a lost echo or offline | Panel shows Network | - |
-| GPU / CPU | GPU °C and CPU %; white key at 85 °C | Panel shows Hardware | - |
-| Mini screen | Page on screen, and "Auto" or "Held" | Next page, held | Back to Auto |
+| Claude | Count waiting, or working when none wait; white key when a session starts waiting, until pressed or answered | Opens Claude | - |
+| Ping | "Network"; white with "Spike", "Lost" or "Off" when something is wrong | Panel shows Network | - |
+| GPU / CPU | "Hardware"; white with "Hot" at 85 °C | Panel shows Hardware | - |
+| Mini screen | "Auto" or "Held" | Next page, held | Back to Auto |
 | Best route | Path that measures faster in match logs, or "Not enough matches" | Light ping check of the path in use, shown for 10 s | Opens Rig Doctor |
 | Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes | Opens the folder of marks |
 

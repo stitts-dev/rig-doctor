@@ -29,19 +29,35 @@ test("a stale reading is a dash too", () => {
 });
 
 test("faces", () => {
-  assert.deepEqual(face("ping", state), { label: "Ping", value: "17", sub: "ms", invert: false });
-  assert.deepEqual(face("ping", { ping: { ms: null, online: false, alert: true } }), { label: "Ping", value: "OFF", sub: "no internet", invert: true });
-  assert.equal(face("ping", { ping: { ms: null, online: true, alert: true } }).sub, "lost");
-  assert.deepEqual(face("hw", state), { label: "GPU", value: "34°", sub: "CPU 10%", invert: false });
-  assert.equal(face("hw", { hw: { gpu_c: null, cpu_pct: 5, hot: false } }).value, "–");
-  assert.deepEqual(face("claude", { claude: { waiting: 1, working: 2 } }), { label: "Claude", value: "1", sub: "waiting", invert: true });
+  assert.equal(face("ping", state).value, "Network");
+  assert.deepEqual(face("ping", { ping: { ms: null, online: false, alert: true } }), { label: "Network", value: "Off", sub: "", invert: true });
+  assert.equal(face("ping", { ping: { ms: null, online: true, alert: true } }).value, "Lost");
+  assert.equal(face("ping", { ping: { ms: 90, online: true, alert: true } }).value, "Spike");
+  assert.equal(face("hw", state).value, "Hardware");
+  assert.deepEqual(face("hw", { hw: { gpu_c: 88, cpu_pct: 5, hot: true } }), { label: "GPU", value: "Hot", sub: "", invert: true });
+  assert.equal(face("panel", state).value, "Auto");
   assert.equal(face("claude", state).sub, "working");
-  assert.equal(face("panel", { panel: { page: "net", held: true } }).sub, "Held");
+  assert.equal(face("panel", { panel: { page: "net", held: true } }).value, "Held");
   assert.equal(face("route", state).value, "Direct");
   assert.equal(face("route", { route: { best: "direct", enough: true, tie: true } }).value, "Tie");
   assert.equal(face("route", { route: { best: "direct", enough: false, tie: false } }).sub, "needs matches");
   assert.equal(face("route", state, { check: { path: "relay", ms: 31 } }).sub, "ms relay");
   assert.equal(face("mark", state, { marked: new Date(2026, 11, 25, 17, 34).getTime() }).value, "5:34");
+});
+
+test("no key repeats a number the mini screen shows", () => {
+  for (const kind of ["ping", "hw", "panel"]) {
+    const { label, value, sub } = face(kind, state);
+    assert.doesNotMatch(label + value + sub, /\d/, kind);
+  }
+});
+
+test("claude_lights_only_for_a_new_wait", () => {
+  const waiting = (since) => ({ claude: { waiting: 3, working: 2, since } });
+  assert.deepEqual(face("claude", waiting(20), { seen: 10 }), { label: "Claude", value: "3", sub: "waiting", invert: true });
+  assert.equal(face("claude", waiting(10), { seen: 10 }).invert, false, "already seen");
+  assert.equal(face("claude", waiting(5), { seen: 10 }).invert, false, "the new one was answered elsewhere");
+  assert.equal(face("claude", waiting(20)).invert, false, "nothing known yet");
 });
 
 test("actions", () => {
