@@ -206,7 +206,7 @@ constant_time_eq 0.6.2 (Rust crate)
   LICENSE-CC0: text 32
   LICENSE-MIT0: text 33
 
-cookie 0.18.2 (Rust crate)
+cookie 0.18.4 (Rust crate)
   License: MIT OR Apache-2.0
   Source: https://github.com/SergioBenitez/cookie-rs
   LICENSE-APACHE: text 34
@@ -561,7 +561,7 @@ foreign-types-shared 0.3.1 (Rust crate)
   LICENSE-APACHE: text 37
   LICENSE-MIT: text 73
 
-form_urlencoded 1.2.2 (Rust crate)
+form_urlencoded 1.2.3 (Rust crate)
   License: MIT OR Apache-2.0
   Source: https://github.com/servo/rust-url
   LICENSE-APACHE: text 17
@@ -1352,7 +1352,7 @@ serde_derive_internals 0.29.1 (Rust crate)
   LICENSE-APACHE: text 15
   LICENSE-MIT: text 10
 
-serde_json 1.0.154 (Rust crate)
+serde_json 1.0.157 (Rust crate)
   License: MIT OR Apache-2.0
   Source: https://github.com/serde-rs/json
   LICENSE-APACHE: text 15
@@ -1805,7 +1805,7 @@ untrusted 0.9.0 (Rust crate)
   Source: https://github.com/briansmith/untrusted
   LICENSE.txt: text 212
 
-url 2.5.8 (Rust crate)
+url 2.5.9 (Rust crate)
   License: MIT OR Apache-2.0
   Source: https://github.com/servo/rust-url
   LICENSE-APACHE: text 17
