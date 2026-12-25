@@ -52,9 +52,10 @@
     g.textBaseline = "middle";
     const ink = invert ? "#000" : "#fff";
     const quiet = invert ? "#000" : "#7a7a7a";
-    line(label, 26, 22, 600, quiet);
-    line(value, 74, 58, 700, ink);
-    line(sub, 120, 20, 600, quiet);
+    // The key's frame hides the lowest quarter of its screen from where the player sits.
+    line(label, 17, 21, 600, quiet);
+    line(value, 57, 50, 700, ink);
+    line(sub, 95, 20, 600, quiet);
     return canvas.toDataURL("image/png");
   }
 

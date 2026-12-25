@@ -59,10 +59,9 @@ export function install({ dockDir, appDir, paths, running, dryRun, now = new Dat
   fs.writeFileSync(path.join(at.plugin, "config.js"), `window.RIG_DOCTOR = ${JSON.stringify(set)};\n`);
 
   // Its keys may have been moved around in VSD Craft since, so a scene already there is left alone.
-  if (!fs.existsSync(at.scene)) {
-    fs.cpSync(path.join(HERE, "icons"), path.join(at.scene, "Images"), { recursive: true });
-    fs.writeFileSync(path.join(at.scene, "manifest.json"), scene);
-  }
+  // Only our own icons in it are brought up to date.
+  fs.cpSync(path.join(HERE, "icons"), path.join(at.scene, "Images"), { recursive: true });
+  if (!fs.existsSync(path.join(at.scene, "manifest.json"))) fs.writeFileSync(path.join(at.scene, "manifest.json"), scene);
 
   fs.mkdirSync(appDir, { recursive: true });
   fs.writeFileSync(at.settings, JSON.stringify(set));
