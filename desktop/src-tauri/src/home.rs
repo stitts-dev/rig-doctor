@@ -113,7 +113,7 @@ pub async fn home_agents(said: bool) -> Vec<Agent> {
     tauri::async_runtime::spawn_blocking(move || agents(said)).await.unwrap_or_default()
 }
 
-fn agents(said: bool) -> Vec<Agent> {
+pub(crate) fn agents(said: bool) -> Vec<Agent> {
     let Some(claude) = dirs::home_dir().map(|h| h.join(".claude")) else { return Vec::new() };
     let Ok(files) = std::fs::read_dir(claude.join("sessions")) else { return Vec::new() };
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);

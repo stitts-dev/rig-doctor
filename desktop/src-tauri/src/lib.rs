@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub mod billing;
 pub mod deaths;
+pub mod deck;
 pub mod gain;
 pub mod game_ranges;
 pub mod geoip;
@@ -795,6 +796,7 @@ pub fn run() {
             app.manage(geoip::GeoDb::load(dir.join("geoip")));
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
+            deck::start(app.handle());
             update::start(app.handle());
             wallpaper::start(app.handle());
             #[cfg(windows)]
