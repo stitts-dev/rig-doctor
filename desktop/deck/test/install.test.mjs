@@ -21,12 +21,12 @@ function setup(t) {
 
 test("scene_places_every_key", () => {
   const { Actions } = buildScene(paths);
-  assert.equal(Object.keys(Actions).length, 16);
+  assert.equal(Object.keys(Actions).length, 18);
   assert.equal(Actions["0,2"].UUID, "com.rigdoctor.deck.claude");
   assert.equal(Actions["4,2"].UUID, "com.rigdoctor.deck.route");
   assert.equal(Actions["2,1"].Settings.path, "C:/Discord.lnk");
   assert.equal(Actions["4,0"].UUID, "com.rigdoctor.deck.mark");
-  assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 16);
+  assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 18);
 });
 
 test("every icon and plugin action the scene names exists", () => {
@@ -92,6 +92,15 @@ test("missing_app_is_left_empty_and_reported", (t) => {
   assert.ok(install({ ...o, paths: rest }).some((l) => l.includes("Discord")));
   const scene = JSON.parse(fs.readFileSync(path.join(o.dockDir, "profiles", SCENE, "manifest.json"), "utf8"));
   assert.equal(scene.Actions["2,1"], undefined);
+});
+
+test("work apps are written once and then left to the user", (t) => {
+  const { o } = setup(t);
+  const file = path.join(o.appDir, "deck.json");
+  install({ ...o, work: [{ run: "C:/a.exe", args: [] }] });
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).work[0].run, "C:/a.exe");
+  install({ ...o, work: [{ run: "C:/b.exe", args: [] }], now: new Date(Date.now() + 1000) });
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).work[0].run, "C:/a.exe");
 });
 
 test("apps are found by their shortcut", (t) => {

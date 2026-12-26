@@ -27,16 +27,16 @@ function check({ dockDir, running }) {
   if (!fs.existsSync(path.join(dockDir, "profiles"))) throw new Error(`No VSD Craft scenes in ${dockDir}. Open VSD Craft once, then quit it.`);
 }
 
-/** The settings already in use, so running this again doesn't change the token. */
-function settings(file) {
+/** The settings already in use, so running this again doesn't change the token or the work apps. */
+function settings(file, work) {
   try {
     const s = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (s.port && s.token?.length >= 32) return s;
+    if (s.port && s.token?.length >= 32) return { ...s, work: s.work ?? work };
   } catch {}
-  return { port: PORT, token: randomBytes(32).toString("hex") };
+  return { port: PORT, token: randomBytes(32).toString("hex"), work };
 }
 
-export function install({ dockDir, appDir, paths, running, dryRun, now = new Date() }) {
+export function install({ dockDir, appDir, paths, work = [], running, dryRun, now = new Date() }) {
   const at = places({ dockDir, appDir });
   const backup = path.join(dockDir, `profiles-backup-${now.toISOString().replace(/[:.]/g, "-")}`);
   const missing = APPS.filter((a) => !paths[a.name]).map((a) => a.name);
@@ -50,13 +50,13 @@ export function install({ dockDir, appDir, paths, running, dryRun, now = new Dat
   if (dryRun) return lines;
   check({ dockDir, running });
 
-  const set = settings(at.settings);
+  const set = settings(at.settings, work);
   const scene = JSON.stringify(buildScene(paths), null, 4);
   fs.cpSync(at.profiles, backup, { recursive: true });
 
   fs.rmSync(at.plugin, { recursive: true, force: true });
   fs.cpSync(path.join(HERE, PLUGIN), at.plugin, { recursive: true });
-  fs.writeFileSync(path.join(at.plugin, "config.js"), `window.RIG_DOCTOR = ${JSON.stringify(set)};\n`);
+  fs.writeFileSync(path.join(at.plugin, "config.js"), `window.RIG_DOCTOR = ${JSON.stringify({ port: set.port, token: set.token })};\n`);
 
   // Its keys may have been moved around in VSD Craft since, so a scene already there is left alone.
   // Only our own icons in it are brought up to date.
@@ -85,6 +85,12 @@ export function findApps(menus) {
   return found;
 }
 
+/** What the coding desktop opens: the editor on this project, and the terminal, where installed. */
+export function findWork(programs, project) {
+  const at = (p) => path.join(programs, p).replaceAll("\\", "/");
+  return [{ run: at("cursor/Cursor.exe"), args: [project] }, { run: at("Warp/warp.exe"), args: [] }].filter((p) => fs.existsSync(p.run));
+}
+
 function main(args) {
   const roaming = process.env.APPDATA;
   const menu = "Microsoft/Windows/Start Menu/Programs";
@@ -95,7 +101,7 @@ function main(args) {
   };
   const lines = args.includes("--remove")
     ? remove(where)
-    : install({ ...where, paths: findApps([path.join(process.env.ProgramData, menu), path.join(roaming, menu)]), dryRun: args.includes("--dry-run") });
+    : install({ ...where, paths: findApps([path.join(process.env.ProgramData, menu), path.join(roaming, menu)]), work: findWork(path.join(process.env.LOCALAPPDATA, "Programs"), path.join(HERE, "../..")), dryRun: args.includes("--dry-run") });
   console.log(lines.join("\n"));
 }
 

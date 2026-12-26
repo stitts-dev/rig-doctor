@@ -19,9 +19,9 @@ The owner has a VSD Inside M18 deck (USB 5548:1000; 15 screen keys in 5x3, three
 | | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
 | Live | Claude | Ping | GPU / CPU | Mini screen | Best route |
-| Apps | (empty) | (empty) | Discord | Chrome | Warp |
+| Apps | Mic mute | Work desktop | Discord | Chrome | Warp |
 | Media | Previous | Play/Pause | Next | Screenshot | Lag marker |
-| Buttons | Volume down | Mute | Volume up | | |
+| Buttons | Desktop left | Sound off | Desktop right | | |
 
 No game launchers (owner). **[call]** Lag marker takes the bottom-right corner, so it can be found by feel mid-game. Lock PC is dropped (Win+L does it). Opening Rig Doctor is a hold on Best route.
 
@@ -36,6 +36,8 @@ A hold is 600 ms or longer. **[call]** No key repeats what the mini screen shows
 | GPU / CPU | "Hardware"; white with "Hot" at 85 °C | Panel shows Hardware | - |
 | Mini screen | "Auto" or "Held" | Next page, held | Back to Auto |
 | Best route | Path that measures faster in match logs, or "Not enough matches" | Light ping check of the path in use, shown for 10 s | Opens Rig Doctor |
+| Mic mute | "On"; white with "Muted" | Mutes every microphone, or gives back the ones it muted | - |
+| Work desktop | The Windows desktop that is up | Goes to "Code" (made the first time) and starts the `work` programs in `deck.json` that are not running; from there, goes back | - |
 | Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes | Opens the folder of marks |
 
 - Spike **[call]**: last reply is 30 ms or more above the one-minute average.

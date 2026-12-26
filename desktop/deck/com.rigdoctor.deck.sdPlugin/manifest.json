@@ -119,6 +119,40 @@
       "Controllers": [
         "Keypad"
       ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.mic",
+      "Icon": "icons/plugin.png",
+      "Name": "Mic mute",
+      "Tooltip": "Mutes every microphone, or gives them back.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.work",
+      "Icon": "icons/plugin.png",
+      "Name": "Work desktop",
+      "Tooltip": "Goes to the Code desktop and opens your work apps. Press again to go back.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
     }
   ]
 }

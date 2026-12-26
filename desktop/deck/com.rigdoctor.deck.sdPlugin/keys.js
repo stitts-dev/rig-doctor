@@ -53,6 +53,15 @@
       }
       case "mark":
         return local.marked ? f("Marked", clock(local.marked), "saved", true) : f("Lag", "Mark", "last 2 min");
+      case "mic": {
+        const m = state?.mic;
+        if (!m) return f("Mic", DASH);
+        return m.muted ? f("Mic", "Muted", "", true) : f("Mic", "On");
+      }
+      case "work": {
+        const d = state?.desktop;
+        return d ? f("Desktop", d.name, d.code ? "tap to leave" : "tap for Code") : f("Desktop", DASH);
+      }
       default:
         return f("", DASH);
     }
@@ -74,6 +83,10 @@
         return held ? "/open" : "/check";
       case "mark":
         return held ? "/marks" : "/mark";
+      case "mic":
+        return "/mic";
+      case "work":
+        return "/work";
       default:
         return null;
     }

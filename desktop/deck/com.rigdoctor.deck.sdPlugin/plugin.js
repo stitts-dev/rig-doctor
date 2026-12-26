@@ -108,10 +108,10 @@
       render();
     }
     try {
-      const r = await ask(path, "POST", path === "/check" ? 60_000 : 3000);
+      const r = await ask(path, "POST", path === "/check" ? 60_000 : path === "/work" ? 15_000 : 3000);
       if (path === "/check") showFor("check", { path: r.path, ms: r.ms }, CHECK_SHOWN_MS);
       if (path === "/mark") showFor("marked", r.at, MARK_SHOWN_MS);
-      if (path.startsWith("/panel/")) void poll();
+      if (path.startsWith("/panel/") || path === "/mic" || path === "/work") void poll();
     } catch {
       if (path === "/check") delete local.check;
       render();

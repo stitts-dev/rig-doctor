@@ -45,6 +45,14 @@ test("faces", () => {
   assert.equal(face("mark", state, { marked: new Date(2026, 11, 25, 17, 34).getTime() }).value, "5:34");
 });
 
+test("mic and desktop", () => {
+  assert.deepEqual(face("mic", { mic: { muted: true } }), { label: "Mic", value: "Muted", sub: "", invert: true });
+  assert.equal(face("mic", { mic: { muted: false } }).value, "On");
+  assert.equal(face("mic", { mic: null }).value, "–");
+  assert.deepEqual(face("work", { desktop: { name: "Games", code: false } }), { label: "Desktop", value: "Games", sub: "tap for Code", invert: false });
+  assert.equal(face("work", { desktop: { name: "Code", code: true } }).sub, "tap to leave");
+});
+
 test("no key repeats a number the mini screen shows", () => {
   for (const kind of ["ping", "hw", "panel"]) {
     const { label, value, sub } = face(kind, state);
@@ -70,5 +78,7 @@ test("actions", () => {
   assert.equal(action("route", 600), "/open");
   assert.equal(action("mark", 0), "/mark");
   assert.equal(action("mark", 600), "/marks");
+  assert.equal(action("mic", 0), "/mic");
+  assert.equal(action("work", 0), "/work");
   assert.equal(action("other", 0), null);
 });

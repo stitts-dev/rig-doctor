@@ -39,6 +39,9 @@ const RACE_EVERY: Duration = Duration::from_secs(60);
 struct Settings {
     port: u16,
     token: String,
+    /// What the coding desktop starts with.
+    #[serde(default)]
+    work: Vec<crate::desk::Program>,
 }
 
 /// What the listener answers with. The app is one; the tests use another.
@@ -207,6 +210,7 @@ struct App {
     agents: Cached<Sessions>,
     race: Cached<Option<MatchRace>>,
     checking: AtomicBool,
+    work: Vec<crate::desk::Program>,
 }
 
 impl App {
@@ -260,7 +264,10 @@ impl Host for App {
             let relays = crate::relay::list(&self.dir).ok()?;
             Some(crate::route_auto::race(&crate::matches::read_log(&self.dir), &crate::route_auto::candidates(&relays)))
         })?;
-        Ok(state_of(&snap, shown, agents, race.as_ref()))
+        let mut state = state_of(&snap, shown, agents, race.as_ref());
+        state["mic"] = json!(crate::desk::mic_muted().map(|muted| json!({ "muted": muted })));
+        state["desktop"] = json!(crate::desk::desktops().map(|d| json!({ "name": d.name(), "code": d.on_code() })));
+        Ok(state)
     }
 
     fn act(&self, path: &str) -> Option<Result<Value, String>> {
@@ -279,6 +286,8 @@ impl Host for App {
             "/marks" => self.app.opener().open_path(self.dir.to_string_lossy(), None::<&str>).map(|_| json!({ "ok": true })).map_err(|e| e.to_string()),
             "/mark" => self.mark(),
             "/check" => self.check(),
+            "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
+            "/work" => crate::desk::toggle_work(&self.work).map(|_| json!({ "ok": true })),
             _ => return None,
         })
     }
@@ -299,7 +308,7 @@ pub fn start(app: &AppHandle) {
         Ok(l) => l,
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
-    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false) });
+    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work });
     std::thread::spawn(move || serve(listener, set.token, host));
 }
 

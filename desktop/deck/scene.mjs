@@ -17,6 +17,8 @@ const LIVE = [
   ["3,2", "panel", "Mini screen"],
   ["4,2", "route", "Best route"],
   ["4,0", "mark", "Lag marker"],
+  ["0,1", "mic", "Mic mute"],
+  ["1,1", "work", "Work desktop"],
 ];
 
 /** Windows virtual key codes. */
@@ -25,9 +27,10 @@ const PRESSES = [
   ["1,0", "play", { VKeyCode: 179 }],
   ["2,0", "next", { VKeyCode: 176 }],
   ["3,0", "screenshot", { VKeyCode: 83, KeyCmd: true, KeyShift: true }],
-  ["5,0", "", { VKeyCode: 174 }],
+  // The buttons under the screen: the desktop to the left, sound off, the desktop to the right.
+  ["5,0", "", { VKeyCode: 37, KeyCmd: true, KeyCtrl: true }],
   ["5,1", "", { VKeyCode: 173 }],
-  ["5,2", "", { VKeyCode: 175 }],
+  ["5,2", "", { VKeyCode: 39, KeyCmd: true, KeyCtrl: true }],
 ];
 
 const NO_KEY = {

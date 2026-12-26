@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub mod billing;
 pub mod deaths;
 pub mod deck;
+pub mod desk;
 pub mod gain;
 pub mod game_ranges;
 pub mod geoip;
