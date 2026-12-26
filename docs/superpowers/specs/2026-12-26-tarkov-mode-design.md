@@ -28,27 +28,29 @@ While Tarkov runs:
 
 | Where | Shows |
 |---|---|
-| Match key | Map and time left; time in raid as a Scav, whose raid joins one already running. A press holds the quests page |
-| Route key | Server city in a raid, the last raid's average ping after it. A press holds the raid page |
+| Match key | White with "Match found" from the moment a server is found until the raid starts. Map and time left; time in raid as a Scav, whose raid joins one already running. A press holds the quests page |
+| Route key | Server city in a raid, the last raid's ping after it. A press holds the raid page, or between raids the history page |
 | Desktop key: Map | Opens the map: the raid's, else the one with the most quests. Again: next floor. Hold: next map |
 | Split key: Zoom | A close-up of each mark in turn, then the whole map |
 | Focus and Grid keys: Previous, Next | Step through quests: on the map, those with goals there; elsewhere, every active one, with its goals and items |
-| Globe key: Items | Holds the items page |
+| Globe key: Items | White with "Insurance" or "Sold" when something came in. A press holds the items page and counts as having seen it. A hold clears what came in |
 | Put back key: Wiki | Opens the picked quest's wiki page. In a raid it takes a hold, since the browser covers the game |
-| Mini screen | Raid, map, quests and items pages in a raid. Quests, items, network and hardware between raids |
+| Mini screen | Raid, map, quests and items pages in a raid. Quests, items, history, network and hardware between raids |
 
 - Quests page: in a raid, the goals that can be done on this map, then goals that count anywhere. Between raids, every active quest with its maps, and the map most of them share.
 - Items page: what active quests ask to hand over or place, how many, and whether it must be found in raid.
 - Map page: ways out stand out most, each with its name. Goals are small numbered dots. A Scav sees Scav exits. A goal the data gives no place for has a grey number.
 - Items show their icons, up to four where several will do.
-- When a raid ends, a held Tarkov page is let go and the menu pages take turns.
+- When a raid ends, a held Tarkov page is let go and the menu pages take turns. If the next raid is joined within 60 s it was a transit, and the page comes back. **[call]** The logs don't tell the two apart sooner: `UserMatchOver` with status `Transfer` turned out to be an ordinary exit, and the one transit in them left through the same screens.
+- Items page: insurance to collect and flea market sales come first, until cleared or, for insurance, until it runs out. The logs don't say when something was collected.
+- History page: raids on servers, the share as a Scav, hours in raid, the middle queue time, the six servers with the lowest middle ping over at least three raids, and the last six raids. It covers every character, and only the logs still on disk.
 - Long lists turn their own pages. The offline and GPU hot pages still come first.
 
 ## Rules
 
 - Reads log files and the list of running programs. Never opens the game for reading, draws over it or sends it input.
 - The panel's own once-a-second look at the front window used to ask Windows for more access to that program than it needs. It now asks only for its name and path.
-- No quest, profile or name is in any request. The quest data is fetched whole. Icons and maps are fetched one by one when first shown, so the site could infer which items and maps this PC looks at. No IP address, profile id or message text is kept or passed on.
+- No quest, profile or name is in any request. The quest data is fetched whole. Icons and maps are fetched one by one when first shown, so the site could infer which items and maps this PC looks at. No IP address, login token, message text or other player's name is kept or passed on.
 - A quest the public list doesn't know is left out.
 - A finished quest starting again means the character was reset, so everything before it for that character is dropped. **[call]**
 - A quest whose follow-up has started is finished, even when the log missed it. **[call]**

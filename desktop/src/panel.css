@@ -34,7 +34,8 @@ b { font-weight: 700; }
 #stage[data-page="quests"] #page-quests,
 #stage[data-page="items"] #page-items,
 #stage[data-page="quest"] #page-quest,
-#stage[data-page="map"] #page-map { opacity: 1; }
+#stage[data-page="map"] #page-map,
+#stage[data-page="history"] #page-history { opacity: 1; }
 
 #page-clock { inset: 60px 30px 44px; }
 .time { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 200px; font-weight: 700; line-height: 1; letter-spacing: -0.04em; }
@@ -74,6 +75,15 @@ b { font-weight: 700; }
 .list li > .icons { flex: none; display: flex; gap: 6px; }
 .icons img { width: 72px; height: 72px; object-fit: contain; }
 .icons img + img, .icons img:has(+ img) { width: 52px; height: 52px; }
+
+.tables { display: flex; gap: 36px; border-top: 1px solid var(--line); padding-top: 12px; }
+.tables table { border-collapse: collapse; }
+.tables table:last-child { flex: 1; }
+.tables caption { text-align: left; font-size: 15px; padding-bottom: 6px; }
+.tables td { font-size: 19px; line-height: 31px; white-space: nowrap; padding: 0 16px 0 0; }
+.tables td:last-child { padding: 0; }
+.tables td.n { text-align: right; font-weight: 700; }
+.tables td.dim { color: var(--ink-3); }
 
 /* The map takes the whole stage: the drawing on the left, what the marks mean on the right. */
 #page-map { inset: 0; flex-direction: row; }

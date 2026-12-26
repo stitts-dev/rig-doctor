@@ -19,16 +19,17 @@
     split: ["zoom", "Zoom", "/tarkov/zoom"],
     main: ["prev", "Previous", "/tarkov/previous"],
     grid: ["next", "Next", "/tarkov/next"],
-    globe: ["box", "Items", "/panel/items"],
+    globe: ["box", "Items", "/panel/items", "/tarkov/items/clear"],
     undo: ["book", "Wiki", "/tarkov/wiki"],
   };
 
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   /** The Match key in Tarkov: the map, and the time left. A Scav's raid was already running. */
-  function raidFace(raid) {
-    if (!raid) return key("trophy", "No raid", { off: true });
-    if (!raid.since) return { lines: [raid.map, "Loading", ""], alert: false };
+  function raidFace({ raid, found }) {
+    if (!raid) return found ? key("trophy", "Match found", { alert: true }) : key("trophy", "No raid", { off: true });
+    // White from the moment a server is found until the raid starts, for a player who has tabbed out.
+    if (!raid.since) return { lines: [raid.map, "Loading", "Match found"], alert: true };
     const gone = Math.max(0, (Date.now() - new Date(raid.since)) / 1000);
     if (raid.scav || !raid.minutes) return { lines: [raid.map, clock(gone), "in raid"], alert: false };
     return { lines: [raid.map, clock(Math.max(0, raid.minutes * 60 - gone)), "left"], alert: false };
@@ -48,10 +49,11 @@
    */
   function face(kind, state, local = {}) {
     if (state?.tarkov) {
-      if (kind === "match") return raidFace(state.tarkov.raid);
+      if (kind === "match") return raidFace(state.tarkov);
       if (kind === "route") return serverFace(state.tarkov);
       // The wiki opens over the game, so in a raid it takes a hold.
       if (kind === "undo") return key("book", state.tarkov.picked && state.tarkov.raid ? "Hold: wiki" : "Wiki", { off: !state.tarkov.picked });
+      if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
     switch (kind) {
@@ -135,7 +137,7 @@
   function action(kind, heldMs, state) {
     if (state?.tarkov) {
       if (kind === "match") return "/panel/quests";
-      if (kind === "route") return "/panel/raid";
+      if (kind === "route") return state.tarkov.raid ? "/panel/raid" : "/panel/history";
       if (kind === "undo" && state.tarkov.raid && heldMs < HOLD_MS) return null;
       if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
     }

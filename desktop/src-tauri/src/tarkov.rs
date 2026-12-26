@@ -130,6 +130,31 @@ enum Event {
     Began,
     Ping(f64),
     Quest(String, Quest),
+    /// A server was found, seconds before the raid is joined.
+    Found,
+    /// Finding one was called off.
+    Cancelled,
+    /// How long finding one took, in seconds.
+    Queued(f64),
+    Sold(Sale),
+    Insurance(Returned),
+}
+
+/// Something sold on the flea market, and what was paid: items by id, money being items too.
+#[derive(Clone, Debug, PartialEq)]
+struct Sale {
+    item: String,
+    count: u64,
+    paid: Vec<(String, u64)>,
+}
+
+/// Insured gear a trader has sent back.
+#[derive(Clone, Debug, PartialEq)]
+struct Returned {
+    map: String,
+    items: usize,
+    /// When it is thrown away, in seconds since 1970.
+    until: u64,
 }
 
 /// The text after `key`, up to any of `end`.
@@ -165,22 +190,46 @@ fn event_in(line: &str) -> Option<Event> {
     if line.contains("|GameStarted:") {
         return Some(Event::Began);
     }
+    // Only the header is read: what follows names the server and holds a login token.
+    if line.contains("Got notification | UserMatchCreated") || line.contains("Got notification | UserConfirmed") {
+        return Some(Event::Found);
+    }
+    if line.contains("game matching cancelled") || line.contains("Got notification | GroupMatchAbort") {
+        return Some(Event::Cancelled);
+    }
+    if line.contains("|MatchingCompleted:") {
+        return after(line, "real:", &[' ', '('])?.parse().ok().map(Event::Queued);
+    }
     if line.contains("|Statistics (") {
         return after(line, "rtt:", &[',', ')'])?.parse().ok().map(Event::Ping);
     }
     None
 }
 
-/// What a chat message from a trader says about a quest. Types 10, 11 and 12 are a quest started,
-/// failed and finished, and the template's first word is the quest's id.
-fn quest_in(message: &Value) -> Option<Event> {
-    let change = match message["message"]["type"].as_u64()? {
+/// What a chat message says. Types 10, 11 and 12 are a quest started, failed and finished, and the
+/// template's first word is the quest's id. 4 is a flea market sale and 8 insurance sent back. Who
+/// bought or wrote is never taken.
+fn message_in(v: &Value) -> Option<Event> {
+    let m = &v["message"];
+    let items = || m["items"]["data"].as_array().into_iter().flatten();
+    let change = match m["type"].as_u64()? {
+        4 => {
+            let paid = items().filter_map(|i| Some((i["_tpl"].as_str()?.to_string(), i["upd"]["StackObjectsCount"].as_u64().unwrap_or(1)))).collect();
+            return Some(Event::Sold(Sale { item: m["systemData"]["soldItem"].as_str()?.into(), count: m["systemData"]["itemCount"].as_u64().unwrap_or(1), paid }));
+        }
+        8 => {
+            let map = m["systemData"]["location"].as_str().unwrap_or_default();
+            // Parts on a gun are listed too. What sits in the stash itself is one thing to collect.
+            let whole = items().filter(|i| i["slotId"] == "main").count();
+            let map = MAPS.iter().find(|k| k.log == map).map_or(map, |k| k.name).into();
+            return Some(Event::Insurance(Returned { map, items: whole, until: m["dt"].as_u64()? + m["maxStorageTime"].as_u64()? }));
+        }
         10 => Quest::Started,
         11 => Quest::Failed,
         12 => Quest::Finished,
         _ => return None,
     };
-    let id = message["message"]["templateId"].as_str()?.split(' ').next()?;
+    let id = m["templateId"].as_str()?.split(' ').next()?;
     Some(Event::Quest(id.into(), change))
 }
 
@@ -200,7 +249,7 @@ fn events_in(text: &str) -> Vec<(String, Event)> {
                     break;
                 }
             }
-            serde_json::from_str(&json).ok().as_ref().and_then(quest_in)
+            serde_json::from_str(&json).ok().as_ref().and_then(message_in)
         } else {
             event_in(line)
         };
@@ -257,6 +306,33 @@ pub struct Last {
     pub ping: f64,
 }
 
+/// How soon after leaving one raid joining the next can only be a transit between maps. The one in
+/// the logs this was written from took 41 s. Queueing again is rarely that quick.
+const TRANSIT_S: i64 = 60;
+
+/// Seconds from one log time to a later one, if less than a day apart.
+fn seconds(from: &str, to: &str) -> i64 {
+    let day = |t: &str| t.get(11..19).map_or(0, |t| t.split(':').filter_map(|n| n.parse::<i64>().ok()).fold(0, |a, n| a * 60 + n));
+    (day(to) - day(from)).rem_euclid(24 * 3600)
+}
+
+/// A raid played on a server, for the history page.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Played {
+    #[serde(skip)]
+    id: String,
+    #[serde(skip)]
+    mode: String,
+    pub map: String,
+    pub server: String,
+    pub scav: bool,
+    pub at: String,
+    /// None when the log ends before the raid does.
+    pub seconds: Option<i64>,
+    pub ping: Option<f64>,
+    pub queue: Option<f64>,
+}
+
 /// One quest message, for one character.
 type Change = (String, Quest);
 
@@ -275,6 +351,16 @@ struct Log {
     joined: Option<Raid>,
     last: Option<Last>,
     quests: HashMap<String, Vec<Change>>,
+    /// A server is found and the raid isn't joined yet.
+    found: bool,
+    queue: Option<f64>,
+    /// When the last raid was left, and whether the one on now followed it without the menus.
+    left: Option<String>,
+    transit: bool,
+    played: Vec<Played>,
+    /// Each with its time and the character it was for.
+    sold: Vec<(String, String, Sale)>,
+    insurance: Vec<(String, String, Returned)>,
 }
 
 fn raid_on(m: Option<&Map>, name: &str, server: Option<String>, scav: bool) -> Raid {
@@ -285,6 +371,18 @@ impl Log {
     /// The game started again, so whatever raid was on is over, and the last one is old news.
     fn restart(&mut self) {
         (self.raid, self.joined, self.last, self.loading) = (None, None, None, None);
+        (self.found, self.queue, self.left, self.transit) = (false, None, None, false);
+    }
+
+    /// The raid is over: notes when, and how long it was.
+    fn leave(&mut self, at: &str) {
+        if self.raid.take().is_none_or(|r| r.since.is_none()) {
+            return;
+        }
+        self.left = Some(at.into());
+        if let Some(p) = self.played.last_mut().filter(|p| p.id == self.id) {
+            p.seconds = Some(seconds(&p.at, at));
+        }
     }
 
     fn take(&mut self, at: &str, event: Event) {
@@ -292,11 +390,14 @@ impl Log {
             Event::Mode(m) => (self.mode, self.pmc) = (m, None),
             Event::Profile(p) => {
                 self.pmc.get_or_insert(p);
-                self.raid = None;
+                self.found = false;
+                self.leave(at);
             }
             Event::Loading(file) => self.loading = Some(file),
             Event::Joined { id, profile, map, server } => {
                 self.id = id;
+                self.found = false;
+                self.transit = self.left.take().is_some_and(|t| seconds(&t, at) <= TRANSIT_S);
                 let scav = self.pmc.as_ref().is_some_and(|p| *p != profile);
                 self.raid = Some(raid_on(MAPS.iter().find(|m| m.log == map), &map, server, scav));
                 self.joined = self.raid.clone();
@@ -311,14 +412,29 @@ impl Log {
                 if let Some(r) = &mut self.raid {
                     let began = self.began.take().filter(|(id, _)| !id.is_empty() && *id == self.id).unwrap_or((self.id.clone(), at.into()));
                     r.since = Some(began.1.clone());
+                    let queue = self.queue.take();
+                    // The same id again is the same raid, come back to.
+                    if let Some(server) = r.server.clone().filter(|_| self.played.last().is_none_or(|p| p.id != self.id)) {
+                        self.played.push(Played { id: self.id.clone(), mode: self.mode.clone(), map: r.map.clone(), server, scav: r.scav, at: began.1.clone(), seconds: None, ping: None, queue });
+                    }
                     self.began = Some(began);
                 }
             }
             Event::Ping(ping) => {
+                if let Some(p) = self.played.last_mut().filter(|p| p.id == self.id) {
+                    p.ping = Some(ping);
+                }
+                // The line is written as the connection closes, a few seconds before the menus load.
+                self.leave(at);
                 if let Some(r) = self.joined.take() {
                     self.last = Some(Last { map: r.map, server: r.server, ping });
                 }
             }
+            Event::Found => self.found = self.raid.is_none(),
+            Event::Cancelled => self.found = false,
+            Event::Queued(s) => self.queue = Some(s),
+            Event::Sold(s) => self.sold.push((at.into(), self.mode.clone(), s)),
+            Event::Insurance(r) => self.insurance.push((at.into(), self.mode.clone(), r)),
             Event::Quest(id, change) => self.quests.entry(self.mode.clone()).or_default().push((id, change)),
         }
     }
@@ -421,6 +537,10 @@ impl Book {
         self.words.get(key).map_or(key, String::as_str).to_string()
     }
 
+    fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.items.get(&format!("{id} Name")).map_or(id, String::as_str)
+    }
+
     /// What to call the things a goal accepts: the one thing's name, else the goal's own words for
     /// them, "any medicine items", else the first few by name.
     fn item_name(&self, kind: &str, text: &str, all: &[&str]) -> String {
@@ -432,7 +552,7 @@ impl Book {
         }
         let mut names: Vec<&str> = Vec::new();
         for id in all {
-            let name = self.items.get(&format!("{id} Name")).map_or(*id, String::as_str);
+            let name = self.name(id);
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -648,13 +768,174 @@ fn book(dir: &Path, mode: &str) -> Option<Book> {
 
 // ---------- while the game runs ----------
 
+// ---------- news and history ----------
+
+const MONEY: &[(&str, &str)] = &[("5449016a4bdc2d6f028b456f", "\u{20bd}"), ("5696686a4bdc2da3298b456a", "$"), ("569668774bdc2da2298b4568", "\u{20ac}")];
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Sold {
+    pub id: String,
+    pub name: String,
+    pub count: u64,
+    /// In words: "94,990 \u{20bd}".
+    pub paid: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Insured {
+    pub map: String,
+    pub items: usize,
+    pub until: u64,
+}
+
+/// What came in while the player was busy, newest first, until the Items key clears it.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct News {
+    pub sold: Vec<Sold>,
+    pub insurance: Vec<Insured>,
+    /// "insurance" or "sold", when there is some the player hasn't looked at.
+    pub fresh: Option<&'static str>,
+}
+
+/// How far the player has looked and cleared, as log times. Kept on disk.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+struct Marks {
+    seen: String,
+    cleared: String,
+}
+
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Sums amounts under one name.
+fn add(all: &mut Vec<(String, u64)>, name: &str, n: u64) {
+    match all.iter_mut().find(|(a, _)| a == name) {
+        Some((_, sum)) => *sum += n,
+        None => all.push((name.into(), n)),
+    }
+}
+
+impl Log {
+    /// The time of the newest sale or insurance return.
+    fn newest(&self) -> String {
+        let last = self.sold.iter().map(|(at, ..)| at).chain(self.insurance.iter().map(|(at, ..)| at)).max();
+        last.cloned().unwrap_or_default()
+    }
+
+    fn news(&self, marks: &Marks, now: u64, name: impl Fn(&str) -> String) -> News {
+        let mine = |at: &str, mode: &str| mode == self.mode && at > marks.cleared.as_str();
+        let mut sold: Vec<(String, u64, Vec<(String, u64)>)> = Vec::new();
+        for (_, _, s) in self.sold.iter().rev().filter(|(at, mode, _)| mine(at, mode)) {
+            // The same thing sold in several lots is one line.
+            let i = sold.iter().position(|(id, ..)| *id == s.item).unwrap_or_else(|| {
+                sold.push((s.item.clone(), 0, Vec::new()));
+                sold.len() - 1
+            });
+            sold[i].1 += s.count;
+            for (id, n) in &s.paid {
+                add(&mut sold[i].2, id, *n);
+            }
+        }
+        let words = |(id, n): &(String, u64)| match MONEY.iter().find(|(m, _)| m == id) {
+            Some((_, sign)) => format!("{} {sign}", grouped(*n)),
+            None => format!("{n}\u{d7} {}", name(id)),
+        };
+        let back: Vec<_> = self.insurance.iter().rev().filter(|(at, mode, r)| mine(at, mode) && r.until > now).collect();
+        let new = |at: &str| at > marks.seen.as_str();
+        News {
+            fresh: if back.iter().any(|(at, ..)| new(at)) {
+                Some("insurance")
+            } else {
+                self.sold.iter().any(|(at, mode, _)| mine(at, mode) && new(at)).then_some("sold")
+            },
+            sold: sold.into_iter().map(|(id, count, paid)| Sold { name: name(&id), id, count, paid: paid.iter().map(words).collect::<Vec<_>>().join(", ") }).collect(),
+            insurance: back.into_iter().map(|(_, _, r)| Insured { map: r.map.clone(), items: r.items, until: r.until }).collect(),
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Server {
+    pub name: String,
+    /// The middle one of its raids' pings: one bad raid doesn't move it.
+    pub ping: f64,
+    pub raids: usize,
+}
+
+/// Every raid the logs hold, summed up.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct History {
+    pub raids: usize,
+    pub scav: usize,
+    pub seconds: i64,
+    /// The middle time spent finding a server, in seconds.
+    pub queue: Option<f64>,
+    /// Lowest ping first.
+    pub servers: Vec<Server>,
+    /// Newest first.
+    pub last: Vec<Played>,
+}
+
+fn middle(mut all: Vec<f64>) -> Option<f64> {
+    all.sort_by(f64::total_cmp);
+    all.get(all.len() / 2).copied()
+}
+
+/// How many raids a server needs before its ping counts as usual.
+const SERVER_RAIDS: usize = 3;
+
+fn history(played: &[Played]) -> History {
+    let mut pings: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for p in played {
+        if let Some(ping) = p.ping {
+            pings.entry(&p.server).or_default().push(ping);
+        }
+    }
+    let mut servers: Vec<Server> =
+        pings.into_iter().filter(|(_, all)| all.len() >= SERVER_RAIDS).filter_map(|(name, all)| Some(Server { name: name.into(), raids: all.len(), ping: middle(all)? })).collect();
+    servers.sort_by(|a, b| a.ping.total_cmp(&b.ping));
+    servers.truncate(6);
+    History {
+        raids: played.len(),
+        scav: played.iter().filter(|p| p.scav).count(),
+        seconds: played.iter().filter_map(|p| p.seconds).sum(),
+        queue: middle(played.iter().filter_map(|p| p.queue).collect()),
+        servers,
+        last: played.iter().rev().take(6).cloned().collect(),
+    }
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Tarkov {
     pub raid: Option<Raid>,
     pub last: Option<Last>,
     /// None until the public quest data has been read.
     pub needs: Option<Needs>,
+    /// A server is found and the raid is about to load.
+    pub found: bool,
+    pub news: News,
+    pub history: History,
     pub view: View,
+}
+
+/// One reading of the logs.
+#[derive(Clone, Debug, Default)]
+struct Reading {
+    raid: Option<Raid>,
+    last: Option<Last>,
+    needs: Option<Needs>,
+    found: bool,
+    news: News,
+    history: History,
 }
 
 /// What the deck's keys have picked for the map and quest pages.
@@ -753,9 +1034,10 @@ impl Tarkov {
     }
 }
 
-/// What the deck and the mini screen read. None while the game isn't running.
+/// What the deck and the mini screen read. None while the game isn't running. Beside it, how far the
+/// player has looked at the news.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<Tarkov>>);
+pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>);
 
 impl Watch {
     pub fn now(&self) -> Option<Tarkov> {
@@ -772,8 +1054,40 @@ impl Watch {
     }
 
     /// Puts new readings in, keeping what the keys picked. A new raid moves the map page to its map.
+    /// The Items key: what is there now has been seen, or with `clear`, dealt with.
+    pub fn looked(&self, clear: bool) -> Result<(), String> {
+        let mut now = self.0.lock().map_err(|e| e.to_string())?;
+        let t = now.as_mut().ok_or("Tarkov isn't running.")?;
+        t.news.fresh = None;
+        if clear {
+            t.news = News::default();
+        }
+        if let Some(m) = self.1.lock().map_err(|e| e.to_string())?.as_mut() {
+            m.seen = SEEN_ALL.into();
+            if clear {
+                m.cleared = SEEN_ALL.into();
+            }
+        }
+        Ok(())
+    }
+
+    /// The marks, with a key press turned into the time of the newest thing it covered. The first
+    /// time ever, everything already in the logs is old news. Says whether they changed.
+    fn marks(&self, newest: &str) -> (Marks, bool) {
+        let Ok(mut marks) = self.1.lock() else { return (Marks::default(), false) };
+        let before = marks.clone();
+        let m = marks.get_or_insert_with(|| Marks { seen: SEEN_ALL.into(), cleared: SEEN_ALL.into() });
+        for at in [&mut m.seen, &mut m.cleared] {
+            if at == SEEN_ALL {
+                *at = newest.into();
+            }
+        }
+        (m.clone(), before.as_ref() != Some(&*m))
+    }
+
     /// Answers whether a raid just ended.
-    fn put(&self, raid: Option<Raid>, last: Option<Last>, needs: Option<Needs>) -> bool {
+    fn put(&self, r: Reading) -> bool {
+        let Reading { raid, last, needs, found, news, history } = r;
         let Ok(mut now) = self.0.lock() else { return false };
         let (mut view, before) = now.take().map_or_else(Default::default, |t| (t.view, t.raid));
         let ended = raid.is_none() && before.is_some();
@@ -787,7 +1101,7 @@ impl Watch {
         if let Some(n) = &needs {
             view.quest = view.quest.filter(|q| n.quests.iter().any(|a| a.name == *q));
         }
-        *now = Some(Tarkov { raid, last, needs, view });
+        *now = Some(Tarkov { raid, last, needs, found, news, history, view });
         ended
     }
 }
@@ -833,11 +1147,15 @@ pub async fn tarkov_picture(app: AppHandle, name: String) -> Result<tauri::ipc::
     Ok(tauri::ipc::Response::new(body))
 }
 
-/// Stops holding one of Tarkov's pages. Another page someone holds stays.
-fn let_go(panel: &Panel) {
-    if let Ok(mut hold) = panel.hold.lock() {
-        *hold = hold.filter(|p| !p.tarkov());
-    }
+/// Stands for "everything so far" until the logs say what the newest thing is.
+const SEEN_ALL: &str = "all";
+
+/// Stops holding one of Tarkov's pages, and says which. Another page someone holds stays.
+fn let_go(panel: &Panel) -> Option<Page> {
+    let mut hold = panel.hold.lock().ok()?;
+    let page = hold.filter(|p| p.tarkov())?;
+    *hold = None;
+    Some(page)
 }
 
 /// Follows the game for as long as the app runs.
@@ -846,6 +1164,13 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
     let mut reader = Reader::default();
     let mut books: HashMap<&'static str, Book> = HashMap::new();
     let mut retry: Option<std::time::Instant> = None;
+    let kept = dir.join("marks.json");
+    if let Ok(mut m) = watch.1.lock() {
+        *m = std::fs::read_to_string(&kept).ok().and_then(|t| serde_json::from_str(&t).ok());
+    }
+    // The page let go when the last raid ended, to bring back if that was only a change of map.
+    let mut held: Option<Page> = None;
+    let mut raiding = false;
     loop {
         let logs = crate::panel::program_path(GAME).and_then(|exe| Some(Path::new(&exe).parent()?.join("Logs")));
         let Some(logs) = logs else {
@@ -861,11 +1186,20 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
         };
         let log = reader.read(&logs);
         let mode = mode_path(&log.mode);
-        let show = |book: Option<&Book>| {
+        let (marks, changed) = watch.marks(&log.newest());
+        if changed {
+            let _ = std::fs::create_dir_all(dir);
+            if let Err(e) = serde_json::to_string(&marks).map_err(|e| e.to_string()).and_then(|t| std::fs::write(&kept, t).map_err(|e| e.to_string())) {
+                eprintln!("tarkov: {}: {e}", kept.display());
+            }
+        }
+        let past = history(&log.played);
+        let mut show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
-            if watch.put(log.raid.clone(), log.last.clone(), book.map(|b| needs(b, changes))) {
+            let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
+            if watch.put(Reading { raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
                 // Dead or out: the page held for the raid goes, and the menu pages take turns.
-                let_go(panel);
+                held = let_go(panel);
             }
         };
         show(books.get(mode));
@@ -879,6 +1213,13 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
                 None => retry = Some(std::time::Instant::now()),
             }
         }
+        if log.raid.is_some() && !raiding && log.transit {
+            // It was a transit: the same page again, now of the new map, unless another is held.
+            if let (Some(page), Ok(mut hold)) = (held.take(), panel.hold.lock()) {
+                hold.get_or_insert(page);
+            }
+        }
+        raiding = log.raid.is_some();
         std::thread::sleep(EVERY);
     }
 }
@@ -982,6 +1323,72 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_map_is_not_an_exit() {
+        let began = |time| line(time, "GameStarted:1(1) real:1(1) diff:0");
+        let left = |time| line(time, "Statistics (address: 192.0.2.7:17018, rtt: 40, lose: 0, sent: 1, received: 1)");
+        let first = joined("15:50:00", PMC, "Interchange", "us-chi01_x") + &began("15:53:03") + &left("15:57:13") + &picked("15:57:35", PMC);
+        let next = |time| joined(time, PMC, "RezervBase", "us-chi01_x").replace("ABC123", "DEF456");
+        assert!(log(&(first.clone() + &next("15:57:54"))).transit);
+        assert!(!log(&(first.clone() + &next("15:59:54"))).transit, "queued again");
+        let l = log(&(first + &next("15:57:54") + &began("15:59:00") + &left("16:20:00")));
+        assert_eq!(l.played.iter().map(|p| (p.map.as_str(), p.seconds)).collect::<Vec<_>>(), [("Interchange", Some(250)), ("Reserve", Some(1260))]);
+        assert_eq!(seconds("2026-12-08T23:59:30.000", "2026-12-09T00:00:10.000"), 40);
+    }
+
+    #[test]
+    fn a_match_is_found_until_it_is_joined_or_called_off() {
+        let found = "2026-12-08 19:31:00.000|1.4|Info|push-notifications|Got notification | UserMatchCreated\n{\n  \"type\": \"userMatchCreated\"\n}\n".to_string();
+        assert!(log(&found).found);
+        assert!(!log(&(found.clone() + &joined("19:31:05", PMC, "Woods", "us-chi01_x"))).found);
+        assert!(!log(&(found.clone() + &line("19:31:05", "Network game matching cancelled."))).found);
+        assert!(!log(&(found + &picked("19:31:05", PMC))).found);
+    }
+
+    fn letter(time: &str, kind: u32, rest: &str) -> String {
+        format!("2026-12-08 {time}.000|1.4|Info|push-notifications|Got notification | ChatMessageReceived\n{{\n  \"message\": {{ \"type\": {kind}, \"dt\": 1000, \"maxStorageTime\": 500, {rest} }}\n}}\n")
+    }
+
+    #[test]
+    fn news_of_sales_and_insurance() {
+        let sale = |time, item: &str, n: u64| letter(time, 4, &format!(r#""systemData":{{"buyerNickname":"Someone","soldItem":"{item}","itemCount":1}},"items":{{"data":[{{"_tpl":"5449016a4bdc2d6f028b456f","upd":{{"StackObjectsCount":{n}}}}}]}}"#));
+        let back = letter("10:00:05", 8, r#""systemData":{"location":"TarkovStreets"},"items":{"data":[{"slotId":"main"},{"slotId":"mod_stock"},{"slotId":"main"}]}"#);
+        let l = log(&(line("09:00:00", "Session mode: Regular") + &sale("10:00:01", "i1", 90_000) + &sale("10:00:02", "i2", 5) + &sale("10:00:03", "i1", 4_990) + &back));
+        assert!(!format!("{l:?}").contains("Someone"), "the buyer's name is not kept");
+        let name = |id: &str| format!("<{id}>");
+        let all = l.news(&Marks::default(), 1400, name);
+        assert_eq!(all.sold.iter().map(|s| (s.name.as_str(), s.count, s.paid.as_str())).collect::<Vec<_>>(), [("<i1>", 2, "94,990 \u{20bd}"), ("<i2>", 1, "5 \u{20bd}")]);
+        assert_eq!((all.insurance.len(), all.insurance[0].map.as_str(), all.insurance[0].items, all.fresh), (1, "Streets", 2, Some("insurance")));
+        assert_eq!(l.news(&Marks::default(), 1500, name).fresh, Some("sold"), "the insurance has run out");
+        let seen = Marks { seen: l.newest(), cleared: String::new() };
+        assert_eq!((l.news(&seen, 1400, name).fresh, l.news(&seen, 1400, name).sold.len()), (None, 2), "looked at, still listed");
+        assert_eq!(l.news(&Marks { seen: l.newest(), cleared: l.newest() }, 1400, name), News::default());
+        let other = Log { mode: "PvpSeason".into(), ..l };
+        assert_eq!(other.news(&Marks::default(), 1400, name), News::default(), "another character's");
+    }
+
+    #[test]
+    fn marks_start_at_now_and_follow_the_key() {
+        let w = Watch::default();
+        assert_eq!(w.marks("t5"), (Marks { seen: "t5".into(), cleared: "t5".into() }, true), "what was there before is old news");
+        assert!(!w.marks("t6").1);
+        w.put(Reading::default());
+        w.looked(false).unwrap();
+        assert_eq!(w.marks("t6"), (Marks { seen: "t6".into(), cleared: "t5".into() }, true));
+        w.looked(true).unwrap();
+        assert_eq!(w.marks("t7").0.cleared, "t7");
+    }
+
+    #[test]
+    fn history_adds_up() {
+        let raid = |server: &str, ping: f64, scav| Played { id: String::new(), mode: String::new(), map: "Woods".into(), server: server.into(), scav, at: String::new(), seconds: Some(600), ping: Some(ping), queue: Some(ping) };
+        let h = history(&[raid("Chicago", 40.0, false), raid("Chicago", 300.0, true), raid("Chicago", 38.0, false), raid("Ashburn", 35.0, false)]);
+        assert_eq!((h.raids, h.scav, h.seconds, h.queue), (4, 1, 2400, Some(40.0)));
+        assert_eq!(h.servers, [Server { name: "Chicago".into(), ping: 40.0, raids: 3 }], "one raid says little about a server");
+        assert_eq!(h.last[0].server, "Ashburn");
+        assert_eq!(history(&[]), History::default());
+    }
+
+    #[test]
     fn half_written_and_odd_lines_are_passed_over() {
         let text = message("14:00:00", 10, "q1") + "2026-12-08 14:00:01.000|1.3|Info|push-notifications|Got notification | ChatMessageReceived\n{\n  \"message\": {";
         assert_eq!(events_in(&text), [("2026-12-08T14:00:00.000".to_string(), Event::Quest("q1".into(), Quest::Started))]);
@@ -1056,7 +1463,8 @@ mod tests {
         let w = Watch::default();
         assert!(w.press(Key::Map, Page::Net).is_err(), "not running");
         let n = needs(&a_book(), &changes(&[("q1", Quest::Started), ("q3", Quest::Started)]));
-        w.put(None, None, Some(n.clone()));
+        let put = |raid: Option<Raid>, needs: Needs| w.put(Reading { raid, needs: Some(needs), ..Reading::default() });
+        put(None, n.clone());
         let view = || w.now().unwrap().view;
         assert_eq!(w.press(Key::Map, Page::Net), Ok(Page::Map));
         assert_eq!((view().map.as_deref(), view().floor), (Some("Woods"), 0), "a map with a quest comes first");
@@ -1071,12 +1479,12 @@ mod tests {
         w.press(Key::Previous, Page::Quest).unwrap();
         assert_eq!(view().quest.as_deref(), Some("First"));
         let raid = raid_on(MAPS.iter().find(|m| m.name == "Woods"), "", None, false);
-        w.put(Some(raid.clone()), None, Some(n));
+        put(Some(raid.clone()), n);
         assert_eq!((view().map.as_deref(), view().quest.as_deref()), (Some("Woods"), Some("First")), "a raid brings its map");
         w.press(Key::OtherMap, Page::Map).unwrap();
-        w.put(Some(raid), None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
+        put(Some(raid), needs(&a_book(), &changes(&[("q3", Quest::Started)])));
         assert_eq!((view().map.as_deref(), view().quest), (Some("Interchange"), None), "the pick stays, the finished quest goes");
-        let out = || w.put(None, None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
+        let out = || put(None, needs(&a_book(), &changes(&[("q3", Quest::Started)])));
         assert_eq!((out(), out()), (true, false), "it ends once");
         assert_eq!(view().map, None, "out of the raid, its map goes");
         w.press(Key::Map, Page::Net).unwrap();
@@ -1088,7 +1496,7 @@ mod tests {
         let panel = Panel::default();
         for (held, left) in [(Page::Map, None), (Page::Quests, None), (Page::Net, Some(Page::Net))] {
             *panel.hold.lock().unwrap() = Some(held);
-            let_go(&panel);
+            assert_eq!(let_go(&panel).is_none(), left.is_some());
             assert_eq!(*panel.hold.lock().unwrap(), left);
         }
     }
@@ -1146,6 +1554,19 @@ mod tests {
         let t = std::time::Instant::now();
         r.read(&logs);
         println!("again in {:?}", t.elapsed());
+        println!("HISTORY {}", serde_json::to_string(&history(&log.played)).unwrap());
+        println!("NEWS {}", serde_json::to_string(&Log { mode: "Regular".into(), ..log.clone() }.news(&Marks::default(), 0, |id| id.into())).unwrap());
+        let mut each = Log::default();
+        for folder in runs(&logs) {
+            each.restart();
+            for (at, e) in events_of(&folder) {
+                let joined = matches!(e, Event::Joined { .. });
+                each.take(&at, e);
+                if joined && each.transit {
+                    println!("transit at {at} to {}", each.raid.as_ref().unwrap().map);
+                }
+            }
+        }
         println!("mode {} raid {:?} last {:?}", log.mode, log.raid, log.last);
         let dir = std::env::temp_dir().join("rd-tarkov-book");
         for (mode, changes) in &log.quests {

@@ -105,7 +105,13 @@ test("tarkov", () => {
   assert.deepEqual(lines({}), ["Lighthouse", "27:59", "left"]);
   assert.deepEqual(lines({ scav: true }), ["Lighthouse", "12:00", "in raid"]);
   assert.deepEqual(lines({ minutes: null }), ["Lighthouse", "12:00", "in raid"]);
-  assert.deepEqual(lines({ since: null }), ["Lighthouse", "Loading", ""]);
+  assert.deepEqual(face("match", on({ raid: { ...raid, since: null } })), { lines: ["Lighthouse", "Loading", "Match found"], alert: true });
+  assert.deepEqual(look("match", on({ raid: null, found: true })), ["trophy", "Match found", true, false]);
+  assert.deepEqual(look("globe", on({ raid, news: "sold" })), ["box", "Sold", true, false]);
+  assert.deepEqual(look("globe", on({ raid, news: "insurance" })), ["box", "Insurance", true, false]);
+  assert.deepEqual(look("globe", on({ raid, news: null })), ["box", "Items", false, false]);
+  assert.equal(action("globe", 0, on({ raid })), "/panel/items");
+  assert.equal(action("globe", 600, on({ raid })), "/tarkov/items/clear");
   assert.equal(lines({ since: ago(50) })[1], "0:00");
   assert.deepEqual(look("route", on({ raid, last })), ["route", "Toronto", false, false]);
   assert.equal(look("route", on({ raid: { ...raid, server: null } }))[1], "This PC");
@@ -126,6 +132,7 @@ test("tarkov", () => {
   assert.equal(action("undo", 600, on({ raid, picked: true })), "/tarkov/wiki");
   assert.equal(action("undo", 0, on({ raid: null, picked: true })), "/tarkov/wiki");
   assert.equal(action("match", 0, on({})), "/panel/quests");
-  assert.equal(action("route", 600, on({})), "/panel/raid");
+  assert.equal(action("route", 600, on({ raid })), "/panel/raid");
+  assert.equal(action("route", 0, on({ raid: null })), "/panel/history");
   assert.equal(action("mic", 0, on({})), "/mic");
 });

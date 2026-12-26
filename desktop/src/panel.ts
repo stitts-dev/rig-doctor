@@ -38,6 +38,18 @@ interface Tarkov {
     items: { name: string; count: number; found_in_raid: boolean; quest: string; ids: string[] }[];
     exits: Record<string, { name: string; who: string; x: number; z: number }[]>;
   } | null;
+  news: {
+    sold: { id: string; name: string; count: number; paid: string }[];
+    insurance: { map: string; items: number; until: number }[];
+  };
+  history: {
+    raids: number;
+    scav: number;
+    seconds: number;
+    queue: number | null;
+    servers: { name: string; ping: number; raids: number }[];
+    last: { map: string; server: string; scav: boolean; at: string; seconds: number | null; ping: number | null }[];
+  };
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
   view: { map: string | null; quest: string | null; floor: number; zoom: number };
 }
@@ -61,9 +73,9 @@ interface Snapshot {
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest";
-const PAGES: Page[] = ["clock", "net", "sys", "raid", "quests", "items", "map", "quest"];
-const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest"];
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history";
+const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
+const PAGES: Page[] = ["clock", "net", "sys", ...TARKOV_PAGES];
 type Mode = Snapshot["mode"] | "raid" | "hideout";
 
 /** Pages each mode moves through, with how long each stays up, in seconds. */
@@ -72,7 +84,7 @@ const ROTATION: Record<Mode, [Page, number][]> = {
   game: [["net", 20], ["sys", 10]],
   // Tarkov, in a raid and between raids.
   raid: [["raid", 15], ["map", 20], ["quests", 24], ["items", 16]],
-  hideout: [["quests", 24], ["items", 16], ["net", 8], ["sys", 8]],
+  hideout: [["quests", 24], ["items", 16], ["history", 12], ["net", 8], ["sys", 8]],
 };
 /** Numbers older than this are shown as stale. The sampler writes once a second. */
 const STALE_MS = 5000;
@@ -418,9 +430,54 @@ function raidClock(raid: NonNullable<Tarkov["raid"]>): { label: string; time: st
 
 const minutes = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
+/** Fills a table, only when something in it changed. */
+const tables: Record<string, string> = {};
+function table(id: string, all: [string, string][][]): void {
+  const key = JSON.stringify(all);
+  if (tables[id] === key) return;
+  tables[id] = key;
+  $(id).replaceChildren(
+    ...all.map((cells) => {
+      const tr = document.createElement("tr");
+      tr.append(...cells.map(([words, cls]) => Object.assign(document.createElement("td"), { textContent: words, className: cls })));
+      return tr;
+    }),
+  );
+}
+
+function renderHistory(h: Tarkov["history"]): void {
+  text("histRaids", String(h.raids));
+  text("histScav", h.raids ? `${Math.round((h.scav / h.raids) * 100)}%` : DASH);
+  unit("histTime", String(Math.round(h.seconds / 3600)), "h");
+  if (h.queue == null) text("histQueue", DASH);
+  else unit("histQueue", h.queue < 90 ? String(Math.round(h.queue)) : (h.queue / 60).toFixed(1), h.queue < 90 ? "s" : "min");
+  table("histServers", h.servers.map((s) => [[s.name, ""], [`${Math.round(s.ping)} ms`, "n"], [`${s.raids} raids`, "dim"]]));
+  table(
+    "histLast",
+    h.last.map((r) => [
+      [r.scav ? `${r.map} (Scav)` : r.map, ""],
+      [r.seconds == null ? DASH : minutes(r.seconds), "n"],
+      [r.server, "dim"],
+    ]),
+  );
+}
+
+/** What sold and what insurance sent back, for the top of the items page. */
+function newsRows({ sold, insurance }: Tarkov["news"]): Row[] {
+  const left = (until: number): string => {
+    const hours = Math.max(0, until - Date.now() / 1000) / 3600;
+    return hours >= 48 ? `${Math.floor(hours / 24)} days left` : `${Math.floor(hours)} h left`;
+  };
+  return [
+    ...insurance.map((i) => ({ lead: `${i.items}×`, text: "Insurance to collect", under: [i.map, left(i.until)].filter(Boolean).join(" · ") })),
+    ...sold.map((s) => ({ lead: `${s.count}×`, ids: [s.id], text: s.name, under: `Sold · ${s.paid}` })),
+  ];
+}
+
 function renderTarkov(t: Tarkov, snap: Snapshot): void {
   const { raid, last, needs, view } = t;
   renderMap(t);
+  renderHistory(t.history);
   if (raid) {
     const { label, time } = raidClock(raid);
     text("raidLabel", label);
@@ -465,7 +522,8 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
     rows("quests", title, [...byQuest].map(([quest, maps]) => ({ text: quest, under: [...maps].join(", ") || "Any map" })), "No active quests in the logs");
   }
   const item = (i: (typeof items)[number], under: string): Row => ({ lead: `${i.count}×`, ids: i.ids, text: i.name, under: [i.found_in_raid ? "Found in raid" : "", under].filter(Boolean).join(" · ") });
-  rows("items", "Looking for", items.map((i) => item(i, i.quest)), "No items needed");
+  const news = newsRows(t.news);
+  rows("items", news.length ? "New, then looking for" : "Looking for", [...news, ...items.map((i) => item(i, i.quest))], "No items needed");
 
   const quest = view.quest ?? needs.quests[0]?.name;
   rows(

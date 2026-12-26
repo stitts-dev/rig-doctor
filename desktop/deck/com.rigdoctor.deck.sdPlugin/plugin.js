@@ -54,9 +54,10 @@
     const ink = alert ? "#000" : "#fff";
     const quiet = "#7a7a7a";
     if (lines) {
-      line(lines[0], 17, 21, 600, quiet);
+      const side = alert ? ink : quiet;
+      line(lines[0], 17, 21, 600, side);
       line(lines[1], 54, 44, 700, ink);
-      line(lines[2], 92, 21, 600, quiet);
+      line(lines[2], 92, 21, 600, side);
       return canvas.toDataURL("image/png");
     }
     const art = Icons[icon];

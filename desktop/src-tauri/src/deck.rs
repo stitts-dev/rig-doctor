@@ -258,6 +258,12 @@ impl App {
         self.hold(|_| Ok(Some(page)))
     }
 
+    /// Brings up the items page. The news on it is then seen, or cleared.
+    fn items(&self, clear: bool) -> Result<Value, String> {
+        self.app.state::<Arc<crate::tarkov::Watch>>().looked(clear)?;
+        self.hold_tarkov(Page::Items)
+    }
+
     /// Opens the picked quest's wiki page in the browser.
     fn wiki(&self) -> Result<Value, String> {
         use tauri_plugin_opener::OpenerExt;
@@ -307,7 +313,7 @@ impl Host for App {
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
-        state["tarkov"] = json!(self.tarkov().map(|t| json!({ "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some() })));
+        state["tarkov"] = json!(self.tarkov().map(|t| json!({ "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "found": t.found, "news": t.news.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -318,7 +324,9 @@ impl Host for App {
             "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
             "/panel/raid" => self.hold_tarkov(Page::Raid),
             "/panel/quests" => self.hold_tarkov(Page::Quests),
-            "/panel/items" => self.hold_tarkov(Page::Items),
+            "/panel/items" => self.items(false),
+            "/tarkov/items/clear" => self.items(true),
+            "/panel/history" => self.hold_tarkov(Page::History),
             "/tarkov/map" => self.steer(Key::Map),
             "/tarkov/map/other" => self.steer(Key::OtherMap),
             "/tarkov/zoom" => self.steer(Key::Zoom),
