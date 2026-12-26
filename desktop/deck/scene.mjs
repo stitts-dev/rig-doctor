@@ -23,13 +23,10 @@ const LIVE = [
 
 /** Windows virtual key codes. */
 const PRESSES = [
-  ["0,0", "previous", { VKeyCode: 177 }],
-  ["1,0", "play", { VKeyCode: 179 }],
-  ["2,0", "next", { VKeyCode: 176 }],
   ["3,0", "screenshot", { VKeyCode: 83, KeyCmd: true, KeyShift: true }],
-  // The buttons under the screen: the desktop to the left, sound off, the desktop to the right.
+  // The buttons under the screen: the desktop to the left, all of them (Win+Tab), the one to the right.
   ["5,0", "", { VKeyCode: 37, KeyCmd: true, KeyCtrl: true }],
-  ["5,1", "", { VKeyCode: 173 }],
+  ["5,1", "", { VKeyCode: 9, KeyCmd: true }],
   ["5,2", "", { VKeyCode: 39, KeyCmd: true, KeyCtrl: true }],
 ];
 

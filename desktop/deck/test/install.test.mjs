@@ -21,12 +21,12 @@ function setup(t) {
 
 test("scene_places_every_key", () => {
   const { Actions } = buildScene(paths);
-  assert.equal(Object.keys(Actions).length, 18);
+  assert.equal(Object.keys(Actions).length, 15);
   assert.equal(Actions["0,2"].UUID, "com.rigdoctor.deck.claude");
   assert.equal(Actions["4,2"].UUID, "com.rigdoctor.deck.route");
   assert.equal(Actions["2,1"].Settings.path, "C:/Discord.lnk");
   assert.equal(Actions["4,0"].UUID, "com.rigdoctor.deck.mark");
-  assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 18);
+  assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 15);
 });
 
 test("every icon and plugin action the scene names exists", () => {
