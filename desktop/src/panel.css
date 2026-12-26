@@ -32,7 +32,9 @@ b { font-weight: 700; }
 #stage[data-page="sys"] #page-sys,
 #stage[data-page="raid"] #page-raid,
 #stage[data-page="quests"] #page-quests,
-#stage[data-page="items"] #page-items { opacity: 1; }
+#stage[data-page="items"] #page-items,
+#stage[data-page="quest"] #page-quest,
+#stage[data-page="map"] #page-map { opacity: 1; }
 
 #page-clock { inset: 60px 30px 44px; }
 .time { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 200px; font-weight: 700; line-height: 1; letter-spacing: -0.04em; }
@@ -65,6 +67,39 @@ b { font-weight: 700; }
 .list li p { font-size: 25px; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .list li .label { display: block; font-size: 15px; letter-spacing: 0.08em; overflow: hidden; text-overflow: ellipsis; }
 .list li b { min-width: 62px; font-size: 40px; }
+
+.list h2 { font-size: 32px; line-height: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#page-quest { gap: 0; }
+#page-quest li { height: 92px; }
+.list li > .icons { flex: none; display: flex; gap: 6px; }
+.icons img { width: 72px; height: 72px; object-fit: contain; }
+.icons img + img, .icons img:has(+ img) { width: 52px; height: 52px; }
+
+/* The map takes the whole stage: the drawing on the left, what the marks mean on the right. */
+#page-map { inset: 0; flex-direction: row; }
+#stage[data-page="map"] #head, #stage[data-page="map"] #foot { visibility: hidden; }
+#mapBox { position: relative; width: 556px; overflow: hidden; }
+#mapSheet { position: absolute; transition: left 0.3s, top 0.3s, width 0.3s, height 0.3s; }
+#mapImage { width: 100%; height: 100%; display: block; filter: grayscale(1) brightness(0.62) contrast(1.15); }
+#mapImage.photo { filter: grayscale(1) brightness(1.05); }
+#mapMarks { position: absolute; inset: 0; }
+#mapNote { position: absolute; inset: 45% 0 auto; text-align: center; }
+.mark { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; }
+.goal { width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: #000; font-size: 19px; font-weight: 700; box-shadow: 0 0 0 3px #000; z-index: 2; }
+.exit { width: 13px; height: 13px; border: 3px solid var(--ink); background: #000; box-shadow: 0 0 0 2px #000; }
+.exit span { position: absolute; top: 14px; font-size: 14px; white-space: nowrap; background: #000c; padding: 0 4px; }
+#mapSide { flex: 1; min-width: 0; padding: 18px 16px 10px; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #000; }
+#mapSide .label { font-size: 15px; letter-spacing: 0.06em; white-space: normal; }
+#mapTime { font-size: 46px; line-height: 1.15; }
+#mapTitle { font-size: 21px; line-height: 1.2; margin: 10px 0 8px; }
+#mapGoals { list-style: none; padding: 0; flex: 1; overflow: hidden; }
+#mapGoals li { display: flex; gap: 9px; margin-bottom: 9px; font-size: 16px; line-height: 1.25; }
+#mapGoals li b { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: #000; font-size: 15px; display: grid; place-items: center; }
+#mapGoals li.at span { font-weight: 700; }
+.goal.at { z-index: 3; width: 40px; height: 40px; font-size: 25px; }
+#mapGoals li b.none { background: var(--ink-4); color: var(--ink); }
+#mapGoals li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+#mapSide small { font-size: 11px; color: var(--ink-3); }
 
 #foot { position: absolute; inset: auto 30px 12px; height: 20px; display: flex; justify-content: space-between; align-items: center; }
 #dots { display: flex; gap: 6px; }

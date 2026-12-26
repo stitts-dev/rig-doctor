@@ -111,11 +111,20 @@ test("tarkov", () => {
   assert.equal(look("route", on({ raid: { ...raid, server: null } }))[1], "This PC");
   assert.equal(look("route", on({ raid: null, last }))[1], "46 ms");
   for (const kind of ["match", "route"]) assert.deepEqual(look(kind, on({ raid: null, last: null })).slice(1), ["No raid", false, true]);
-  for (const kind of [...LAYOUTS, "work"]) {
-    assert.equal(face(kind, on({ raid })).off, true, kind);
-    assert.equal(action(kind, 0, on({ raid })), null, kind);
-    assert.ok(action(kind, 0, state), kind);
+  for (const kind of [...LAYOUTS, "work", "globe"]) {
+    const f = face(kind, on({ raid }));
+    assert.ok(Icons[f.icon], kind);
+    assert.notDeepEqual(f, face(kind, state), kind);
+    assert.doesNotMatch(String(action(kind, 0, on({ raid }))), /arrange|work|globe/, "nothing that leaves the game");
   }
+  assert.equal(action("work", 0, on({})), "/tarkov/map");
+  assert.equal(action("work", 600, on({})), "/tarkov/map/other");
+  assert.equal(action("grid", 900, on({})), "/tarkov/next", "no hold of its own");
+  assert.deepEqual(look("undo", on({ raid: null, picked: false })), ["book", "Wiki", false, true]);
+  assert.equal(look("undo", on({ raid, picked: true }))[1], "Hold: wiki");
+  assert.equal(action("undo", 0, on({ raid, picked: true })), null, "it would cover the raid");
+  assert.equal(action("undo", 600, on({ raid, picked: true })), "/tarkov/wiki");
+  assert.equal(action("undo", 0, on({ raid: null, picked: true })), "/tarkov/wiki");
   assert.equal(action("match", 0, on({})), "/panel/quests");
   assert.equal(action("route", 600, on({})), "/panel/raid");
   assert.equal(action("mic", 0, on({})), "/mic");

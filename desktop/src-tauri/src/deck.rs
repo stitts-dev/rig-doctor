@@ -8,6 +8,7 @@
 //! Replies hold counts and measurements, never an address, a session's name or its text. Nothing
 //! here can switch the tunnel: that raises a Windows prompt, which would pull a player out of a match.
 
+use crate::tarkov::Key;
 use crate::panel::{Page, Panel, Snapshot};
 use crate::proof::VerdictKind;
 use crate::route_auto::MatchRace;
@@ -248,6 +249,24 @@ impl App {
         self.hold(|_| Ok(Some(page)))
     }
 
+    /// A key for Tarkov's map and quest pages, acting on the page that is up.
+    fn steer(&self, key: Key) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>();
+        let held = *panel.hold.lock().map_err(|e| e.to_string())?;
+        let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
+        let page = self.app.state::<Arc<crate::tarkov::Watch>>().press(key, held.unwrap_or(shown))?;
+        self.hold(|_| Ok(Some(page)))
+    }
+
+    /// Opens the picked quest's wiki page in the browser.
+    fn wiki(&self) -> Result<Value, String> {
+        use tauri_plugin_opener::OpenerExt;
+        let now = self.tarkov().ok_or("Tarkov isn't running.")?;
+        let page = now.wiki().ok_or("Pick a quest first.")?;
+        self.app.opener().open_url(page, None::<&str>).map_err(|e| e.to_string())?;
+        Ok(json!({ "ok": true }))
+    }
+
     fn check(&self) -> Result<Value, String> {
         if self.checking.swap(true, Ordering::SeqCst) {
             return Err("Already checking.".into());
@@ -288,7 +307,7 @@ impl Host for App {
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
-        state["tarkov"] = json!(self.tarkov().map(|t| json!({ "raid": t.raid, "last": t.last })));
+        state["tarkov"] = json!(self.tarkov().map(|t| json!({ "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some() })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -299,6 +318,13 @@ impl Host for App {
             "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
             "/panel/raid" => self.hold_tarkov(Page::Raid),
             "/panel/quests" => self.hold_tarkov(Page::Quests),
+            "/panel/items" => self.hold_tarkov(Page::Items),
+            "/tarkov/map" => self.steer(Key::Map),
+            "/tarkov/map/other" => self.steer(Key::OtherMap),
+            "/tarkov/zoom" => self.steer(Key::Zoom),
+            "/tarkov/next" => self.steer(Key::Next),
+            "/tarkov/previous" => self.steer(Key::Previous),
+            "/tarkov/wiki" => self.wiki(),
             "/panel/next" => self.hold(|p| {
                 let held = *p.hold.lock().map_err(|e| e.to_string())?;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;

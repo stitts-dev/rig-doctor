@@ -116,12 +116,14 @@ pub enum Page {
     Raid,
     Quests,
     Items,
+    Map,
+    Quest,
 }
 
 impl Page {
     /// Whether the page exists only while Tarkov runs.
     pub fn tarkov(self) -> bool {
-        matches!(self, Page::Raid | Page::Quests | Page::Items)
+        matches!(self, Page::Raid | Page::Quests | Page::Items | Page::Map | Page::Quest)
     }
 
     pub fn next(self, tarkov: bool) -> Page {
@@ -129,7 +131,8 @@ impl Page {
             Page::Clock => Page::Net,
             Page::Net => Page::Sys,
             Page::Sys if tarkov => Page::Raid,
-            Page::Raid if tarkov => Page::Quests,
+            Page::Raid if tarkov => Page::Map,
+            Page::Map | Page::Quest if tarkov => Page::Quests,
             Page::Quests if tarkov => Page::Items,
             _ => Page::Clock,
         }
@@ -893,7 +896,7 @@ mod tests {
     fn page_next_cycles() {
         let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov); p }).take(n).collect::<Vec<_>>();
         assert_eq!(from(Page::Clock, false, 3), [Page::Net, Page::Sys, Page::Clock]);
-        assert_eq!(from(Page::Clock, true, 6), [Page::Net, Page::Sys, Page::Raid, Page::Quests, Page::Items, Page::Clock]);
+        assert_eq!(from(Page::Clock, true, 7), [Page::Net, Page::Sys, Page::Raid, Page::Map, Page::Quests, Page::Items, Page::Clock]);
         assert_eq!(Page::Quests.next(false), Page::Clock, "the game closed while its page was up");
     }
 

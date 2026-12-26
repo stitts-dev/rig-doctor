@@ -10,8 +10,18 @@
   const key = (icon, text, { alert = false, off = false } = {}) => ({ icon, text, alert, off });
   const none = (icon) => key(icon, DASH, { off: true });
 
-  /** Keys that move windows or change desktops. In Tarkov a press would pull the player out. */
-  const LEAVES = ["work", "split", "main", "grid", "undo"];
+  /**
+   * What the keys for windows, desktops and the wallpaper become in Tarkov: a press of their own
+   * would pull the player out of a raid. Each is [icon, word, press, hold].
+   */
+  const TARKOV = {
+    work: ["map", "Map", "/tarkov/map", "/tarkov/map/other"],
+    split: ["zoom", "Zoom", "/tarkov/zoom"],
+    main: ["prev", "Previous", "/tarkov/previous"],
+    grid: ["next", "Next", "/tarkov/next"],
+    globe: ["box", "Items", "/panel/items"],
+    undo: ["book", "Wiki", "/tarkov/wiki"],
+  };
 
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -40,7 +50,9 @@
     if (state?.tarkov) {
       if (kind === "match") return raidFace(state.tarkov.raid);
       if (kind === "route") return serverFace(state.tarkov);
-      if (LEAVES.includes(kind)) return { ...face(kind, { ...state, tarkov: null }, local), off: true };
+      // The wiki opens over the game, so in a raid it takes a hold.
+      if (kind === "undo") return key("book", state.tarkov.picked && state.tarkov.raid ? "Hold: wiki" : "Wiki", { off: !state.tarkov.picked });
+      if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
     switch (kind) {
       case "claude": {
@@ -124,7 +136,8 @@
     if (state?.tarkov) {
       if (kind === "match") return "/panel/quests";
       if (kind === "route") return "/panel/raid";
-      if (LEAVES.includes(kind)) return null;
+      if (kind === "undo" && state.tarkov.raid && heldMs < HOLD_MS) return null;
+      if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
     }
     return (heldMs >= HOLD_MS && HOLD[kind]) || PRESS[kind] || null;
   }

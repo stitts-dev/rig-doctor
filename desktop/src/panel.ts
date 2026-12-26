@@ -5,6 +5,7 @@
 // The display has no touch, so nothing here waits for input: pages change by themselves, and a
 // problem (the line going down, the GPU running hot) brings its own page to the front.
 import { invoke } from "@tauri-apps/api/core";
+import { floorName, floorPicture, icon, photo, place, shape } from "./tarkov-map";
 
 interface Line {
   target: string;
@@ -32,10 +33,13 @@ interface Tarkov {
   last: { map: string; server: string | null; ping: number } | null;
   /** Null until the public quest data has been read. */
   needs: {
-    quests: number;
-    goals: { quest: string; text: string; count: number; maps: string[] }[];
-    items: { name: string; count: number; found_in_raid: boolean; quest: string }[];
+    quests: { name: string }[];
+    goals: { quest: string; text: string; count: number; maps: string[]; spots: { map: string; x: number; z: number }[] }[];
+    items: { name: string; count: number; found_in_raid: boolean; quest: string; ids: string[] }[];
+    exits: Record<string, { name: string; who: string; x: number; z: number }[]>;
   } | null;
+  /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
+  view: { map: string | null; quest: string | null; floor: number; zoom: number };
 }
 interface Snapshot {
   mode: "idle" | "game";
@@ -57,9 +61,9 @@ interface Snapshot {
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items";
-const PAGES: Page[] = ["clock", "net", "sys", "raid", "quests", "items"];
-const TARKOV_PAGES: Page[] = ["raid", "quests", "items"];
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest";
+const PAGES: Page[] = ["clock", "net", "sys", "raid", "quests", "items", "map", "quest"];
+const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest"];
 type Mode = Snapshot["mode"] | "raid" | "hideout";
 
 /** Pages each mode moves through, with how long each stays up, in seconds. */
@@ -67,7 +71,7 @@ const ROTATION: Record<Mode, [Page, number][]> = {
   idle: [["clock", 40], ["sys", 10], ["net", 10]],
   game: [["net", 20], ["sys", 10]],
   // Tarkov, in a raid and between raids.
-  raid: [["raid", 15], ["quests", 24], ["items", 16]],
+  raid: [["raid", 15], ["map", 20], ["quests", 24], ["items", 16]],
   hideout: [["quests", 24], ["items", 16], ["net", 8], ["sys", 8]],
 };
 /** Numbers older than this are shown as stale. The sampler writes once a second. */
@@ -136,7 +140,8 @@ function advance(snap: Snapshot | null): void {
     step = 0;
     stepStarted = Date.now();
   }
-  const rotation = ROTATION[mode];
+  const rotation = ROTATION[mode].filter(([p]) => p !== "map" || shape(snap?.tarkov?.raid?.map ?? ""));
+  step %= rotation.length;
   if (Date.now() - stepStarted >= rotation[step][1] * 1000) {
     step = (step + 1) % rotation.length;
     stepStarted = Date.now();
@@ -200,8 +205,21 @@ function bar(id: string, share: number, hot: boolean): void {
 
 interface Row {
   lead?: string;
+  /** Items to show pictures of. */
+  ids?: string[];
   text: string;
   under: string;
+}
+
+/** An item's icon. It takes up no room when it can't be fetched. */
+function itemPicture(id: string): HTMLImageElement {
+  const img = document.createElement("img");
+  img.alt = "";
+  icon(id).then(
+    (url) => (img.src = url),
+    () => img.remove(),
+  );
+  return img;
 }
 
 /** Shows a list a few rows at a time, starting from the top each time its page comes up. */
@@ -211,7 +229,7 @@ function rows(page: Page, title: string, all: Row[], empty: string): void {
   if (shown !== page) list.from = Date.now();
   const sets = Math.max(1, Math.ceil(all.length / ROWS));
   const set = Math.floor((Date.now() - list.from) / 1000 / ROWS_S) % sets;
-  text(`${page}Label`, sets > 1 ? `${title} · ${set + 1}/${sets}` : title);
+  text(page === "quest" ? "questName" : `${page}Label`, sets > 1 ? `${title} · ${set + 1}/${sets}` : title);
   const now: Row[] = all.length ? all.slice(set * ROWS, (set + 1) * ROWS) : [{ text: empty, under: "" }];
   const key = JSON.stringify(now);
   if (key === list.html) return;
@@ -223,24 +241,145 @@ function rows(page: Page, title: string, all: Row[], empty: string): void {
       const box = document.createElement("div");
       box.append(el("p", r.text), el("span", r.under, "label"));
       if (r.lead) li.append(el("b", r.lead));
+      if (r.ids?.length) {
+        const icons = el("div", "", "icons");
+        icons.append(...r.ids.map(itemPicture));
+        li.append(icons);
+      }
       li.append(box);
       return li;
     }),
   );
 }
 
+// ---------- the map ----------
+
+const MAP_BOX = [556, 480];
+/** How close a close-up is. */
+const CLOSE = 3;
+const SIDE_ROWS = 4;
+let drawnMap = "";
+let drawnMarks = "";
+let sideFrom = { of: "", at: 0 };
+
+function renderMap({ raid, needs, view }: Tarkov): void {
+  const map = view.map ?? raid?.map ?? "";
+  const ratio = shape(map);
+  const goals = needs?.goals.filter((g) => g.maps.includes(map)) ?? [];
+  const quest = goals.some((g) => g.quest === view.quest) ? view.quest : null;
+  const floor = ratio ? floorName(map, view.floor) : "";
+  text("mapName", floor ? `${map} · ${floor}` : map);
+  text("mapTime", raid ? raidClock(raid).time : "");
+  text("mapTitle", quest ?? (goals.length ? "Quests here" : "No quest goals here"));
+
+  // What the numbers stand for: one quest's goals once one is picked, else the quests.
+  const names = quest ? [] : [...new Set(goals.map((g) => g.quest))];
+  const numbered = quest
+    ? goals.filter((g) => g.quest === quest).map((g) => ({ words: g.count > 1 ? `${g.count}× ${g.text}` : g.text, spots: g.spots }))
+    : names.map((n) => ({ words: n, spots: goals.filter((g) => g.quest === n).flatMap((g) => g.spots) }));
+  const marks = numbered.map((n) => n.spots.filter((s) => s.map === map));
+
+  const of = `${map}/${quest}`;
+  if (shown !== "map" || sideFrom.of !== of) sideFrom = { of, at: Date.now() };
+  const sets = Math.max(1, Math.ceil(numbered.length / SIDE_ROWS));
+
+  // The Zoom key goes from the whole map to a close-up of each mark in turn, then back.
+  const spots = marks.flatMap((all, i) => all.map((s) => ({ ...s, i })));
+  const zoomed = view.zoom % (Math.max(1, spots.length) + 1);
+  const at = zoomed ? spots[zoomed - 1] : undefined;
+  const zoom = zoomed ? CLOSE : 1;
+  const set = at ? Math.floor(at.i / SIDE_ROWS) : Math.floor((Date.now() - sideFrom.at) / 1000 / ROWS_S) % sets;
+  const from = set * SIDE_ROWS;
+  const key = JSON.stringify([map, floor, quest, zoomed, from, raid?.scav, numbered, !!needs]);
+  if (key === drawnMarks) return;
+  drawnMarks = key;
+
+  $("mapGoals").replaceChildren(
+    ...numbered.slice(from, from + SIDE_ROWS).map((n, i) => {
+      const li = document.createElement("li");
+      const b = document.createElement("b");
+      const span = document.createElement("span");
+      b.textContent = String(from + i + 1);
+      // Nowhere to point to: the data gives no place for it.
+      b.classList.toggle("none", !marks[from + i].length);
+      span.textContent = n.words;
+      li.append(b, span);
+      li.classList.toggle("at", at?.i === from + i);
+      return li;
+    }),
+  );
+
+  const sheet = $("mapSheet");
+  const image = $<HTMLImageElement>("mapImage");
+  sheet.hidden = !ratio;
+  text("mapNote", ratio ? "" : map ? "No map of this place" : "No map picked");
+  if (!ratio) return;
+  const [bw, bh] = MAP_BOX;
+  const w = Math.min(bw, bh * ratio) * zoom;
+  const h = w / ratio;
+  // Closer in, the mark is in the middle, as far as the map's edges allow.
+  const [mx, my] = at ? place(map, at.x, at.z) : [0.5, 0.5];
+  const edge = (box: number, size: number, m: number): number => (size <= box ? (box - size) / 2 : Math.max(box - size, Math.min(0, box / 2 - m * size)));
+  Object.assign(sheet.style, { width: `${w}px`, height: `${h}px`, left: `${edge(bw, w, mx)}px`, top: `${edge(bh, h, my)}px` });
+
+  const put = (cls: string, x: number, z: number, words: string): HTMLElement => {
+    const el = document.createElement("div");
+    const [u, v] = place(map, x, z);
+    el.className = `mark ${cls}`;
+    Object.assign(el.style, { left: `${u * 100}%`, top: `${v * 100}%` });
+    el.textContent = words;
+    return el;
+  };
+  const side = raid?.scav ? "scav" : "pmc";
+  const exits = (needs?.exits[map] ?? []).filter((e) => e.who === side || e.who === "shared");
+  $("mapMarks").replaceChildren(
+    ...exits.map((e) => {
+      const el = put("exit", e.x, e.z, "");
+      if (zoom > 1) el.append(Object.assign(document.createElement("span"), { textContent: e.name }));
+      return el;
+    }),
+    ...spots.map((s) => put(s === at ? "goal at" : "goal", s.x, s.z, String(s.i + 1))),
+  );
+
+  const want = `${map}/${view.floor}`;
+  if (want === drawnMap) return;
+  drawnMap = want;
+  image.removeAttribute("src");
+  image.classList.toggle("photo", photo(map));
+  floorPicture(map, view.floor).then(
+    (url) => {
+      if (drawnMap === want) image.src = url;
+    },
+    () => {
+      if (drawnMap !== want) return;
+      text("mapNote", "Could not fetch the map");
+      // Tried again the next time something on the page changes.
+      drawnMap = "";
+      drawnMarks = "";
+    },
+  );
+}
+
+/** The raid's clock: the time left, or for a Scav, who joins one already running, the time since. */
+function raidClock(raid: NonNullable<Tarkov["raid"]>): { label: string; time: string } {
+  if (!raid.since) return { label: "Loading", time: DASH };
+  const gone = Math.max(0, (Date.now() - new Date(raid.since).getTime()) / 1000);
+  if (raid.scav || !raid.minutes) return { label: "Time in raid", time: minutes(gone) };
+  return { label: "Time left", time: minutes(Math.max(0, raid.minutes * 60 - gone)) };
+}
+
 const minutes = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-function renderTarkov({ raid, last, needs }: Tarkov, snap: Snapshot): void {
-  if (raid?.since) {
-    const gone = Math.max(0, (Date.now() - new Date(raid.since).getTime()) / 1000);
-    // A Scav joins a raid already running, so only the time since is known.
-    const left = raid.minutes && !raid.scav ? Math.max(0, raid.minutes * 60 - gone) : null;
-    text("raidLabel", left == null ? "Time in raid" : "Time left");
-    text("raidTime", minutes(left ?? gone));
+function renderTarkov(t: Tarkov, snap: Snapshot): void {
+  const { raid, last, needs, view } = t;
+  renderMap(t);
+  if (raid) {
+    const { label, time } = raidClock(raid);
+    text("raidLabel", label);
+    text("raidTime", time);
   } else {
-    text("raidLabel", raid ? "Loading" : last ? `Last raid · ${last.map} · average ping` : "No raid");
-    if (!raid && last) unit("raidTime", ms(last.ping), "ms");
+    text("raidLabel", last ? `Last raid · ${last.map} · average ping` : "No raid");
+    if (last) unit("raidTime", ms(last.ping), "ms");
     else text("raidTime", DASH);
   }
   text("raidServer", (raid ? (raid.server ?? "This PC") : last?.server) ?? DASH);
@@ -251,7 +390,7 @@ function renderTarkov({ raid, last, needs }: Tarkov, snap: Snapshot): void {
   unit("raidCpu", String(Math.round(snap.cpu_pct)), "%");
 
   if (!needs) {
-    for (const p of ["quests", "items"] as Page[]) rows(p, p, [], "Waiting for quest data");
+    for (const p of ["quests", "items", "quest"] as Page[]) rows(p, p, [], "Waiting for quest data");
     return;
   }
   const { goals, items } = needs;
@@ -277,7 +416,19 @@ function renderTarkov({ raid, last, needs }: Tarkov, snap: Snapshot): void {
     const title = best && best[1].size > 1 ? `Quests · most on ${best[0]} (${best[1].size})` : "Quests";
     rows("quests", title, [...byQuest].map(([quest, maps]) => ({ text: quest, under: [...maps].join(", ") || "Any map" })), "No active quests in the logs");
   }
-  rows("items", "Looking for", items.map((i) => ({ lead: `${i.count}×`, text: i.name, under: `${i.found_in_raid ? "Found in raid · " : ""}${i.quest}` })), "No items needed");
+  const item = (i: (typeof items)[number], under: string): Row => ({ lead: `${i.count}×`, ids: i.ids, text: i.name, under: [i.found_in_raid ? "Found in raid" : "", under].filter(Boolean).join(" · ") });
+  rows("items", "Looking for", items.map((i) => item(i, i.quest)), "No items needed");
+
+  const quest = view.quest ?? needs.quests[0]?.name;
+  rows(
+    "quest",
+    quest ?? "Quests",
+    [
+      ...goals.filter((g) => g.quest === quest).map((g) => ({ lead: g.count > 1 ? `${g.count}×` : undefined, text: g.text, under: g.maps.join(", ") || "Any map" })),
+      ...items.filter((i) => i.quest === quest).map((i) => item(i, "")),
+    ],
+    "No active quests in the logs",
+  );
 }
 
 function render(snap: Snapshot): void {

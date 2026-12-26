@@ -902,6 +902,7 @@ pub fn run() {
             route_auto::route_check,
             route_auto::match_race,
             panel::panel_snapshot,
+            tarkov::tarkov_picture,
             panel::panel_status,
             panel::panel_set_autostart,
             update::update_status,
