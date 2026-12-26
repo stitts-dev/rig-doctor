@@ -84,7 +84,7 @@ mod win {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, IsIconic, IsWindow, IsWindowVisible,
-        IsZoomed, SetWindowPlacement, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
+        IsZoomed, SetWindowPlacement, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
         WINDOWPLACEMENT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_THICKFRAME,
     };
 
@@ -120,6 +120,11 @@ mod win {
             // Windows on other desktops, and sleeping Store apps, are cloaked.
             let mut cloaked = 0u32;
             if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4) == 0 && cloaked != 0 {
+                return false;
+            }
+            // A window running as administrator refuses this app, even a move to where it already is.
+            // Counting it would leave a hole where it should have gone.
+            if SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) == 0 {
                 return false;
             }
             // Filling the whole screen without being maximized is a game or a video.
@@ -181,7 +186,6 @@ mod win {
             let mut p: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
             p.length = size_of::<WINDOWPLACEMENT>() as u32;
             let known = unsafe { GetWindowPlacement(*hwnd, &mut p) } != 0;
-            // A window running as administrator can't be moved by this app: it stays where it is.
             if put(*hwnd, to) && known {
                 was.push((*hwnd as isize, p));
             }
