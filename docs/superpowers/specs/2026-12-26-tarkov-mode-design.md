@@ -39,7 +39,7 @@ While Tarkov runs:
 
 - Quests page: in a raid, the goals that can be done on this map, then goals that count anywhere. Between raids, every active quest with its maps, and the map most of them share.
 - Items page: what active quests ask to hand over or place, how many, and whether it must be found in raid.
-- Map page: goals are numbered dots, ways out are squares, named in a close-up. A Scav sees Scav exits. A goal the data gives no place for has a grey number.
+- Map page: ways out stand out most, each with its name. Goals are small numbered dots. A Scav sees Scav exits. A goal the data gives no place for has a grey number.
 - Items show their icons, up to four where several will do.
 - Long lists turn their own pages. The offline and GPU hot pages still come first.
 

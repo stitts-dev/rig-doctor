@@ -254,13 +254,38 @@ function rows(page: Page, title: string, all: Row[], empty: string): void {
 
 // ---------- the map ----------
 
-const MAP_BOX = [556, 480];
+const MAP_BOX = [600, 480];
 /** How close a close-up is. */
 const CLOSE = 3;
 const SIDE_ROWS = 4;
 let drawnMap = "";
 let drawnMarks = "";
 let sideFrom = { of: "", at: 0 };
+
+/** Puts each exit's name beside its square: the first side where it fits on the map and covers no
+ *  other name, square or goal. One that fits nowhere goes where it covers least. */
+type Box = [number, number, number, number];
+function setNames(ways: { name: HTMLElement; x: number; y: number }[], goals: Box[]): void {
+  const [bw, bh] = MAP_BOX;
+  const seen = ways.filter((e) => e.x > 0 && e.y > 0 && e.x < bw && e.y < bh);
+  const taken: Box[] = [...goals, ...seen.map((e): Box => [e.x - 8, e.y - 8, e.x + 8, e.y + 8])];
+  for (const e of seen) {
+    const [w, h] = [e.name.offsetWidth, e.name.offsetHeight];
+    // Names slide along the edge rather than run off it.
+    const x = Math.max(3, Math.min(bw - w - 3, e.x - w / 2));
+    const y = Math.max(3, Math.min(bh - h - 3, e.y - h / 2));
+    const sides: [number, number][] = [[x, e.y + 10], [x, e.y - h - 10], [e.x + 12, y], [e.x - w - 12, y], [e.x + 6, e.y + 10], [e.x - w - 6, e.y + 10], [e.x + 6, e.y - h - 10], [e.x - w - 6, e.y - h - 10]];
+    const covered = ([l, t]: [number, number]): number => {
+      const [r, b] = [l + w, t + h];
+      const off = l < 2 || t < 2 || r > bw - 2 || b > bh - 2 ? 1e6 : 0;
+      return taken.reduce((sum, [tl, tt, tr, tb]) => sum + Math.max(0, Math.min(r, tr) - Math.max(l, tl)) * Math.max(0, Math.min(b, tb) - Math.max(t, tt)), off);
+    };
+    const [l, t] = sides.reduce((a, b) => (covered(b) < covered(a) ? b : a));
+    taken.push([l, t, l + w, t + h]);
+    // Measured from the square's own corner.
+    Object.assign(e.name.style, { left: `${l - e.x + e.name.parentElement!.offsetWidth / 2}px`, top: `${t - e.y + e.name.parentElement!.offsetHeight / 2}px` });
+  }
+}
 
 function renderMap({ raid, needs, view }: Tarkov): void {
   const map = view.map ?? raid?.map ?? "";
@@ -320,7 +345,8 @@ function renderMap({ raid, needs, view }: Tarkov): void {
   // Closer in, the mark is in the middle, as far as the map's edges allow.
   const [mx, my] = at ? place(map, at.x, at.z) : [0.5, 0.5];
   const edge = (box: number, size: number, m: number): number => (size <= box ? (box - size) / 2 : Math.max(box - size, Math.min(0, box / 2 - m * size)));
-  Object.assign(sheet.style, { width: `${w}px`, height: `${h}px`, left: `${edge(bw, w, mx)}px`, top: `${edge(bh, h, my)}px` });
+  const [left, top] = [edge(bw, w, mx), edge(bh, h, my)];
+  Object.assign(sheet.style, { width: `${w}px`, height: `${h}px`, left: `${left}px`, top: `${top}px` });
 
   const put = (cls: string, x: number, z: number, words: string): HTMLElement => {
     const el = document.createElement("div");
@@ -331,14 +357,36 @@ function renderMap({ raid, needs, view }: Tarkov): void {
     return el;
   };
   const side = raid?.scav ? "scav" : "pmc";
-  const exits = (needs?.exits[map] ?? []).filter((e) => e.who === side || e.who === "shared");
+  // Some are listed for one side and again for both.
+  const exits = (needs?.exits[map] ?? []).filter((e) => e.who === side || e.who === "shared").filter((e, i, all) => all.findIndex((o) => o.name === e.name) === i)
+    // The data has a few that are nowhere near the map.
+    .filter((e) => place(map, e.x, e.z).every((v) => v > -0.05 && v < 1.05));
+  const ways = exits.map((e) => {
+    const el = put("exit", e.x, e.z, "");
+    const name = Object.assign(document.createElement("span"), { textContent: e.name });
+    el.append(name);
+    const [u, v] = place(map, e.x, e.z);
+    const at = { x: left + u * w, y: top + v * h };
+    if (!zoomed) {
+      // One just past the edge of the drawing is shown on the edge.
+      at.x = Math.max(8, Math.min(bw - 8, at.x));
+      at.y = Math.max(8, Math.min(bh - 8, at.y));
+      Object.assign(el.style, { left: `${at.x - left}px`, top: `${at.y - top}px` });
+    }
+    return { el, name, ...at };
+  });
   $("mapMarks").replaceChildren(
-    ...exits.map((e) => {
-      const el = put("exit", e.x, e.z, "");
-      if (zoom > 1) el.append(Object.assign(document.createElement("span"), { textContent: e.name }));
-      return el;
-    }),
+    ...ways.map((e) => e.el),
     ...spots.map((s) => put(s === at ? "goal at" : "goal", s.x, s.z, String(s.i + 1))),
+  );
+
+  setNames(
+    ways,
+    spots.map((s): Box => {
+      const [u, v] = place(map, s.x, s.z);
+      const [x, y] = [left + u * w, top + v * h];
+      return [x - 12, y - 12, x + 12, y + 12];
+    }),
   );
 
   const want = `${map}/${view.floor}`;

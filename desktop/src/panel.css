@@ -78,28 +78,29 @@ b { font-weight: 700; }
 /* The map takes the whole stage: the drawing on the left, what the marks mean on the right. */
 #page-map { inset: 0; flex-direction: row; }
 #stage[data-page="map"] #head, #stage[data-page="map"] #foot { visibility: hidden; }
-#mapBox { position: relative; width: 556px; overflow: hidden; }
+#mapBox { position: relative; width: 600px; overflow: hidden; }
 #mapSheet { position: absolute; transition: left 0.3s, top 0.3s, width 0.3s, height 0.3s; }
 #mapImage { width: 100%; height: 100%; display: block; filter: grayscale(1) brightness(0.62) contrast(1.15); }
 #mapImage.photo { filter: grayscale(1) brightness(1.05); }
 #mapMarks { position: absolute; inset: 0; }
 #mapNote { position: absolute; inset: 45% 0 auto; text-align: center; }
 .mark { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; }
-.goal { width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: #000; font-size: 19px; font-weight: 700; box-shadow: 0 0 0 3px #000; z-index: 2; }
-.exit { width: 13px; height: 13px; border: 3px solid var(--ink); background: #000; box-shadow: 0 0 0 2px #000; }
-.exit span { position: absolute; top: 14px; font-size: 14px; white-space: nowrap; background: #000c; padding: 0 4px; }
-#mapSide { flex: 1; min-width: 0; padding: 18px 16px 10px; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #000; }
+/* Ways out stand out most, by name. Goals are small, so they don't cover the way there. */
+.goal { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--ink); background: #000; color: var(--ink); font-size: 12px; font-weight: 700; z-index: 1; }
+.exit { width: 11px; height: 11px; background: var(--ink); box-shadow: 0 0 0 2px #000; z-index: 2; }
+.exit span { position: absolute; font-size: 13px; font-weight: 700; line-height: 18px; white-space: nowrap; background: var(--ink); color: #000; padding: 0 6px; box-shadow: 0 0 0 2px #000; }
+#mapSide { flex: 1; min-width: 0; padding: 16px 12px 10px; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #000; }
 #mapSide .label { font-size: 15px; letter-spacing: 0.06em; white-space: normal; }
-#mapTime { font-size: 46px; line-height: 1.15; }
-#mapTitle { font-size: 21px; line-height: 1.2; margin: 10px 0 8px; }
+#mapTime { font-size: 42px; line-height: 1.15; }
+#mapTitle { font-size: 16px; line-height: 1.2; margin: 8px 0; }
 #mapGoals { list-style: none; padding: 0; flex: 1; overflow: hidden; }
-#mapGoals li { display: flex; gap: 9px; margin-bottom: 9px; font-size: 16px; line-height: 1.25; }
-#mapGoals li b { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: #000; font-size: 15px; display: grid; place-items: center; }
+#mapGoals li { display: flex; gap: 7px; margin-bottom: 8px; font-size: 14px; line-height: 1.25; }
+#mapGoals li b { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--ink); font-size: 12px; display: grid; place-items: center; }
 #mapGoals li.at span { font-weight: 700; }
-.goal.at { z-index: 3; width: 40px; height: 40px; font-size: 25px; }
-#mapGoals li b.none { background: var(--ink-4); color: var(--ink); }
+.goal.at { z-index: 3; width: 28px; height: 28px; font-size: 17px; background: var(--ink); color: #000; }
+#mapGoals li b.none { border-color: var(--ink-4); color: var(--ink-3); }
 #mapGoals li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-#mapSide small { font-size: 11px; color: var(--ink-3); }
+#mapSide small { font-size: 10px; color: var(--ink-3); }
 
 #foot { position: absolute; inset: auto 30px 12px; height: 20px; display: flex; justify-content: space-between; align-items: center; }
 #dots { display: flex; gap: 6px; }

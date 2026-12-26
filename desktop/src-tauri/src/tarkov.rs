@@ -767,6 +767,9 @@ impl Watch {
         let (mut view, before) = now.take().map_or_else(Default::default, |t| (t.view, t.raid));
         if let Some(r) = raid.as_ref().filter(|r| before.as_ref().is_none_or(|b| b.map != r.map)) {
             view = View { map: Some(r.map.clone()), quest: view.quest, ..View::default() };
+        } else if raid.is_none() && before.is_some() {
+            // Back in the menus, the raid's map is no longer the one to look at.
+            view = View { quest: view.quest, ..View::default() };
         }
         // A quest just handed in is no longer there to show.
         if let Some(n) = &needs {
@@ -1031,6 +1034,10 @@ mod tests {
         w.press(Key::OtherMap, Page::Map).unwrap();
         w.put(Some(raid), None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
         assert_eq!((view().map.as_deref(), view().quest), (Some("Interchange"), None), "the pick stays, the finished quest goes");
+        w.put(None, None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
+        assert_eq!(view().map, None, "out of the raid, its map goes");
+        w.press(Key::Map, Page::Net).unwrap();
+        assert_eq!(view().map.as_deref(), Some("Woods"), "the map with quests again");
     }
 
     #[test]
