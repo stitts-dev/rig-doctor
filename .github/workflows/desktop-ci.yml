@@ -78,6 +78,9 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+      - name: Deck plugin tests
+        run: node --test "deck/test/*.test.mjs"
+
       - name: Rust tests
         working-directory: desktop/src-tauri
         run: cargo test --locked

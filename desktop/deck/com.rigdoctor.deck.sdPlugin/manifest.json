@@ -1,0 +1,260 @@
+{
+  "SDKVersion": 1,
+  "Name": "Rig Doctor",
+  "Category": "Rig Doctor",
+  "Author": "Rig Doctor",
+  "Version": "1.0.0",
+  "Description": "Live numbers from Rig Doctor, and control of its mini screen.",
+  "Icon": "icons/plugin.png",
+  "CategoryIcon": "icons/plugin.png",
+  "CodePath": "index.html",
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "2.9"
+  },
+  "Actions": [
+    {
+      "UUID": "com.rigdoctor.deck.claude",
+      "Icon": "icons/plugin.png",
+      "Name": "Claude",
+      "Tooltip": "Sessions waiting on you. Press to open Claude.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.ping",
+      "Icon": "icons/plugin.png",
+      "Name": "Ping",
+      "Tooltip": "This line's ping. Press to show Network on the mini screen.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.hw",
+      "Icon": "icons/plugin.png",
+      "Name": "GPU / CPU",
+      "Tooltip": "Temperature and load. Press to show Hardware on the mini screen.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.panel",
+      "Icon": "icons/plugin.png",
+      "Name": "Mini screen",
+      "Tooltip": "Press for the next page, hold for Auto.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.route",
+      "Icon": "icons/plugin.png",
+      "Name": "Best route",
+      "Tooltip": "The faster path in your matches. Press to ping the current one, hold to open Rig Doctor.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.mic",
+      "Icon": "icons/plugin.png",
+      "Name": "Mic mute",
+      "Tooltip": "Mutes every microphone, or gives them back.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.work",
+      "Icon": "icons/plugin.png",
+      "Name": "Work desktop",
+      "Tooltip": "Goes to the Code desktop and opens your work apps. Press again to go back.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.clip",
+      "Icon": "icons/plugin.png",
+      "Name": "Clip",
+      "Tooltip": "Saves the last moments with NVIDIA Instant Replay. Press to start it when it is off, hold to stop it.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.match",
+      "Icon": "icons/plugin.png",
+      "Name": "Match",
+      "Tooltip": "Your score in the running League match. Press to open Rig Doctor.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.globe",
+      "Icon": "icons/plugin.png",
+      "Name": "Globe wallpaper",
+      "Tooltip": "Turns the live globe wallpaper on or off.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.split",
+      "Icon": "icons/plugin.png",
+      "Name": "Split windows",
+      "Tooltip": "Puts the last two windows side by side.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.main",
+      "Icon": "icons/plugin.png",
+      "Name": "Focus window",
+      "Tooltip": "Makes the last window large, with up to three more stacked beside it.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.grid",
+      "Icon": "icons/plugin.png",
+      "Name": "Window grid",
+      "Tooltip": "Arranges every window in even rows.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.undo",
+      "Icon": "icons/plugin.png",
+      "Name": "Put windows back",
+      "Tooltip": "Undoes the last arrangement.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    }
+  ]
+}

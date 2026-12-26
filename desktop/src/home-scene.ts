@@ -95,6 +95,12 @@ export class HomeScene {
     this.size();
   }
 
+  /** Pixels drawn per CSS pixel, and how fast a dragged view settles (per frame). See perf.ts. */
+  setDrawing(ratio: number, damping: number): void {
+    this.renderer.setPixelRatio(ratio);
+    this.ctl.dampingFactor = damping;
+  }
+
   /** Starts or stops drawing. Stopped, it costs nothing. */
   setActive(on: boolean): void {
     cancelAnimationFrame(this.raf);
@@ -272,7 +278,7 @@ export class HomeScene {
       p.quaternion.copy(this.camera.quaternion).premultiply(p.parent!.getWorldQuaternion(q).invert());
     }
     for (const s of this.sparks) s.position.y = still ? 2 : ((now / 900) % 1) * 26;
-    this.ctl.update();
+    this.ctl.update(dt / 1000);
 
     // Tags follow their pieces; the piece nearest the pointer lights with its row.
     const v = new THREE.Vector3();

@@ -23,6 +23,9 @@ pub struct Agent {
     pub state: &'static str,
     /// The last line it said, for a waiting session. Empty when it can't be read.
     pub said: String,
+    /// When it last changed state, in Unix milliseconds. For the deck (src/deck.rs), not the page.
+    #[serde(skip)]
+    pub since: u64,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -72,6 +75,7 @@ pub fn agent_from(session: &Value, running_since: Option<u64>, now_ms: u64, tail
         project,
         state,
         said: if state == "waiting" { last_said(tail) } else { String::new() },
+        since: changed,
     })
 }
 
@@ -113,7 +117,7 @@ pub async fn home_agents(said: bool) -> Vec<Agent> {
     tauri::async_runtime::spawn_blocking(move || agents(said)).await.unwrap_or_default()
 }
 
-fn agents(said: bool) -> Vec<Agent> {
+pub(crate) fn agents(said: bool) -> Vec<Agent> {
     let Some(claude) = dirs::home_dir().map(|h| h.join(".claude")) else { return Vec::new() };
     let Ok(files) = std::fs::read_dir(claude.join("sessions")) else { return Vec::new() };
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);

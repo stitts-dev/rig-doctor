@@ -13,10 +13,19 @@ export interface WallpaperStatus {
   showing: boolean;
 }
 
+/** The setting, for the menu that also shows it. */
+export interface WallpaperSwitch {
+  /** Whether this PC can show the wallpaper, known after the first look. */
+  supported: Promise<boolean>;
+  on: () => boolean;
+  toggle: () => void;
+}
+
 /** The backend acts on the setting within a second; look again after that to show the result. */
 const SETTLE_MS = 2500;
 
-export function mountWallpaperMode(api: Backend, root: HTMLElement): void {
+/** `changed` runs whenever the setting is read or flipped. */
+export function mountWallpaperMode(api: Backend, root: HTMLElement, changed: () => void): WallpaperSwitch {
   root.innerHTML = `
     <div class="label"><span>Desktop wallpaper</span><span class="num" data-state></span></div>
     <button class="btn" type="button" aria-pressed="false" data-toggle>Show globe on desktop</button>
@@ -33,6 +42,7 @@ export function mountWallpaperMode(api: Backend, root: HTMLElement): void {
     toggle.setAttribute("aria-pressed", String(s.on));
     toggle.textContent = s.on ? "Globe is on the desktop" : "Show globe on desktop";
     toggle.disabled = busy;
+    changed();
     foot.textContent = error ?? (s.on ? "Draws only while the desktop is showing. It stops when a window or a game covers it." : "Puts the live globe behind your desktop icons while Rig Doctor is open.");
   }
 
@@ -47,7 +57,7 @@ export function mountWallpaperMode(api: Backend, root: HTMLElement): void {
     }
   }
 
-  toggle.addEventListener("click", async () => {
+  async function flip(): Promise<void> {
     if (busy) return;
     busy = true;
     toggle.disabled = true;
@@ -60,8 +70,9 @@ export function mountWallpaperMode(api: Backend, root: HTMLElement): void {
       busy = false;
       show(last, String(e));
     }
-  });
+  }
+  toggle.addEventListener("click", () => void flip());
 
   window.addEventListener("focus", () => void refresh());
-  void refresh();
+  return { supported: refresh().then(() => last.supported), on: () => last.on, toggle: () => void flip() };
 }

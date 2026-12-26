@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Rig Doctor Globe</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/world.css" />
   </head>
   <body>
     <div id="app">
@@ -34,6 +35,7 @@
         <section class="block" id="billing" aria-label="Billing" hidden></section>
         <section class="block" id="miniScreen" aria-label="Mini screen" hidden></section>
         <section class="block" id="wallpaperMode" aria-label="Desktop wallpaper" hidden></section>
+        <section class="block" id="perf" aria-label="Performance"></section>
         <section class="block">
           <div class="label"><span>Processes</span><span id="connCount" class="num">0</span></div>
           <ul id="procs" class="list procs"></ul>
@@ -46,6 +48,7 @@
 
       <main id="stage">
         <div id="globe"></div>
+        <div id="home"></div>
         <section class="status-card" id="statusCard" aria-label="Where your game traffic goes" aria-live="polite" hidden></section>
         <div class="legend">
           <span><i class="sw now"></i>Current path</span>
@@ -151,6 +154,12 @@
           <div class="foot"><a href="https://db-ip.com" target="_blank" rel="noopener" data-external>IP Geolocation by DB-IP</a></div>
         </section>
       </aside>
+    </div>
+    <!-- The wallpaper's badge and menu, in the same corners (src/world.ts). -->
+    <button class="wp-badge" id="badge" type="button" hidden></button>
+    <div id="menu" class="wp-menu">
+      <button class="wp-handle" type="button" data-handle aria-expanded="false" aria-controls="menu-panel">Layers</button>
+      <div class="wp-panel" id="menu-panel" data-panel hidden></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
