@@ -53,6 +53,18 @@ test("mic and desktop", () => {
   assert.equal(face("work", { desktop: { name: "Code", code: true } }).sub, "tap to leave");
 });
 
+test("clip, match and globe", () => {
+  assert.equal(face("clip", { clip: { on: false } }).sub, "tap to start");
+  assert.equal(face("clip", { clip: { on: true } }).value, "Save");
+  assert.equal(face("clip", { clip: { on: true } }, { clipped: 1 }).value, "Saved");
+  const m = { seconds: 929.7, kills: 5, deaths: 2, assists: 7, cs: 110 };
+  assert.deepEqual(face("match", { match: m }), { label: "15:29", value: "5/2/7", sub: "7.1 cs/min", invert: false });
+  assert.equal(face("match", { match: { ...m, seconds: 5 } }).sub, "");
+  assert.equal(face("match", { match: null }).sub, "no game");
+  assert.equal(face("globe", { globe: { on: true } }).value, "On");
+  for (const kind of ["clip", "match", "globe"]) assert.equal(face(kind, null).value, "–");
+});
+
 test("no key repeats a number the mini screen shows", () => {
   for (const kind of ["ping", "hw", "panel"]) {
     const { label, value, sub } = face(kind, state);
@@ -80,5 +92,9 @@ test("actions", () => {
   assert.equal(action("mark", 600), "/marks");
   assert.equal(action("mic", 0), "/mic");
   assert.equal(action("work", 0), "/work");
+  assert.equal(action("clip", 0), "/clip");
+  assert.equal(action("clip", 600), "/clip/stop");
+  assert.equal(action("match", 0), "/open");
+  assert.equal(action("globe", 0), "/globe");
   assert.equal(action("other", 0), null);
 });

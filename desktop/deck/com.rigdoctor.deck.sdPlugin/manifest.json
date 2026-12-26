@@ -153,6 +153,57 @@
       "Controllers": [
         "Keypad"
       ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.clip",
+      "Icon": "icons/plugin.png",
+      "Name": "Clip",
+      "Tooltip": "Saves the last moments with NVIDIA Instant Replay. Press to start it when it is off, hold to stop it.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.match",
+      "Icon": "icons/plugin.png",
+      "Name": "Match",
+      "Tooltip": "Your score in the running League match. Press to open Rig Doctor.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.globe",
+      "Icon": "icons/plugin.png",
+      "Name": "Globe wallpaper",
+      "Tooltip": "Turns the live globe wallpaper on or off.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
     }
   ]
 }

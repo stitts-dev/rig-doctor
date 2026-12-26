@@ -34,6 +34,8 @@ const GPU_HOT_C: u32 = 85;
 /// Counting Claude sessions reads the process list, and the match race reads the match log.
 const AGENTS_EVERY: Duration = Duration::from_secs(5);
 const RACE_EVERY: Duration = Duration::from_secs(60);
+/// How often the running League match is read.
+const MATCH_EVERY: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize)]
 struct Settings {
@@ -102,6 +104,39 @@ pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&Ma
             "tie": r.verdict.kind == VerdictKind::None,
         })),
     })
+}
+
+/// The player's own score in the running match, from League's Live Client Data API. None until the
+/// game has started and says who is playing.
+pub fn match_of(all: &Value) -> Option<Value> {
+    let name = |p: &Value| p["riotId"].as_str().or(p["summonerName"].as_str()).map(str::to_string);
+    let me = name(&all["activePlayer"])?;
+    let mine = all["allPlayers"].as_array()?.iter().find(|p| name(p).is_some_and(|n| crate::deaths::same_player(&n, &me)))?;
+    let score = |k: &str| mine["scores"][k].as_u64().unwrap_or(0);
+    Some(json!({
+        "seconds": all["gameData"]["gameTime"].as_f64()?,
+        "kills": score("kills"),
+        "deaths": score("deaths"),
+        "assists": score("assists"),
+        "cs": score("creepScore"),
+    }))
+}
+
+/// Keeps the running match's numbers at hand. Its own thread, because between matches a read waits
+/// for a game that isn't there, and the deck must not.
+fn watch_match(slot: Arc<Mutex<Option<Value>>>) {
+    // The game serves its API on loopback with a self-signed certificate.
+    let Ok(client) = reqwest::Client::builder().danger_accept_invalid_certs(true).timeout(Duration::from_secs(1)).build() else { return };
+    loop {
+        let now = tauri::async_runtime::block_on(async {
+            let r = client.get(format!("{}/allgamedata", crate::deaths::API)).send().await.ok()?.error_for_status().ok()?;
+            r.json::<Value>().await.ok()
+        });
+        if let Ok(mut s) = slot.lock() {
+            *s = now.as_ref().and_then(match_of);
+        }
+        std::thread::sleep(MATCH_EVERY);
+    }
 }
 
 /// Saves what the line and the PC were doing, so a lag spike can be looked at after the match.
@@ -211,6 +246,7 @@ struct App {
     race: Cached<Option<MatchRace>>,
     checking: AtomicBool,
     work: Vec<crate::desk::Program>,
+    game: Arc<Mutex<Option<Value>>>,
 }
 
 impl App {
@@ -267,6 +303,9 @@ impl Host for App {
         let mut state = state_of(&snap, shown, agents, race.as_ref());
         state["mic"] = json!(crate::desk::mic_muted().map(|muted| json!({ "muted": muted })));
         state["desktop"] = json!(crate::desk::desktops().map(|d| json!({ "name": d.name(), "code": d.on_code() })));
+        state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
+        state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
+        state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
 
@@ -287,6 +326,9 @@ impl Host for App {
             "/mark" => self.mark(),
             "/check" => self.check(),
             "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
+            "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
+            "/clip/stop" => crate::desk::stop_replay().map(|_| json!({ "ok": true })),
+            "/globe" => crate::wallpaper::wallpaper_set(self.app.clone(), !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
             "/work" => crate::desk::toggle_work(&self.work).map(|_| json!({ "ok": true })),
             _ => return None,
         })
@@ -308,7 +350,9 @@ pub fn start(app: &AppHandle) {
         Ok(l) => l,
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
-    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work });
+    let game = Arc::new(Mutex::new(None));
+    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
+    std::thread::spawn(move || watch_match(game));
     std::thread::spawn(move || serve(listener, set.token, host));
 }
 
@@ -449,6 +493,14 @@ mod tests {
         let s = sessions_of(&[agent("waiting", 10), agent("waiting", 30), agent("working", 99), agent("idle", 98)]);
         assert_eq!(s, Sessions { waiting: 2, working: 1, since: Some(30) });
         assert_eq!(sessions_of(&[agent("working", 99)]).since, None);
+    }
+
+    #[test]
+    fn match_is_the_players_own_score() {
+        let player = |id: &str, k: u32| json!({ "riotId": id, "scores": { "kills": k, "deaths": 2, "assists": 7, "creepScore": 110 } });
+        let all = json!({ "activePlayer": { "riotId": "Me#NA1" }, "allPlayers": [player("Me#EUW", 1), player("Me#NA1", 5)], "gameData": { "gameTime": 929.7 } });
+        assert_eq!(match_of(&all).unwrap(), json!({ "seconds": 929.7, "kills": 5, "deaths": 2, "assists": 7, "cs": 110 }));
+        assert_eq!(match_of(&json!({ "gameData": { "gameTime": 0.03 } })), None, "still loading");
     }
 
     #[test]

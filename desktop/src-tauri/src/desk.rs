@@ -1,5 +1,6 @@
-//! What the deck's Mic and Desktop keys do on this PC (src/deck.rs answers for them): mute every
-//! microphone, and swap between Windows' virtual desktops, one of them for coding.
+//! What the deck's Mic, Desktop and Clip keys do on this PC (src/deck.rs answers for them): mute
+//! every microphone, swap between Windows' virtual desktops, one of them for coding, and save clips
+//! with NVIDIA's Instant Replay.
 //!
 //! Windows has no public way to switch desktops, so this presses its own shortcut and reads which
 //! desktop is up from the registry, where Explorer keeps it.
@@ -66,7 +67,7 @@ pub fn is_running(run: &str, names: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub use win::{desktops, mic_muted, toggle_mic, toggle_work};
+pub use win::{clip, desktops, mic_muted, replay_on, stop_replay, toggle_mic, toggle_work};
 
 #[cfg(windows)]
 mod win {
@@ -121,14 +122,13 @@ mod win {
         desktops_from(&read(KEY, "VirtualDesktopIDs", RRF_RT_REG_BINARY)?, &read(KEY, "CurrentVirtualDesktop", RRF_RT_REG_BINARY)?, name_of)
     }
 
-    /// Presses Ctrl+Win and one more key.
-    fn press(key: u16) {
+    /// Presses keys together, the last one last, and lets them go.
+    fn press(keys: &[u16]) {
         let stroke = |vk: u16, up: bool| {
             let extended = if matches!(vk, VK_LWIN | VK_LEFT | VK_RIGHT) { KEYEVENTF_EXTENDEDKEY } else { 0 };
             let flags = extended | if up { KEYEVENTF_KEYUP } else { 0 };
             INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
         };
-        let keys = [VK_CONTROL, VK_LWIN, key];
         let all: Vec<INPUT> = keys.iter().map(|k| stroke(*k, false)).chain(keys.iter().rev().map(|k| stroke(*k, true))).collect();
         // SAFETY: the count and size describe `all`.
         unsafe { SendInput(all.len() as u32, all.as_ptr(), size_of::<INPUT>() as i32) };
@@ -149,7 +149,7 @@ mod win {
     fn go_to(target: usize) -> Result<(), String> {
         let mut at = desktops().ok_or("Can't read the desktops.")?.current;
         while at != target {
-            press(if target > at { VK_RIGHT } else { VK_LEFT });
+            press(&[VK_CONTROL, VK_LWIN, if target > at { VK_RIGHT } else { VK_LEFT }]);
             at = wait(|d| d.current != at)?.current;
         }
         Ok(())
@@ -181,7 +181,7 @@ mod win {
         match d.code() {
             Some(i) => go_to(i)?,
             None => {
-                press(VK_D);
+                press(&[VK_CONTROL, VK_LWIN, VK_D]);
                 let made = wait(|n| n.all.len() > d.all.len())?;
                 if let [(only, None)] = &d.all[..] {
                     set_name(only, FIRST);
@@ -196,6 +196,54 @@ mod win {
         std::thread::sleep(Duration::from_millis(400));
         start(programs);
         Ok(())
+    }
+
+    // ---------- clips ----------
+
+    /// Where the NVIDIA app keeps its capture settings. It has no public API, so its own shortcuts
+    /// are pressed, whatever they are set to, and its own switch is read.
+    const NVIDIA: &str = r"Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS";
+    const REPLAY_ON: &str = "{1B1D3DAA-601D-49E5-8508-81736CA28C6D}";
+
+    fn number(value: &str) -> Option<u32> {
+        Some(u32::from_le_bytes(read(NVIDIA, value, RRF_RT_REG_BINARY)?.try_into().ok()?))
+    }
+
+    fn shortcut(name: &str) -> Result<Vec<u16>, String> {
+        let count = number(&format!("{name}HKeyCount")).unwrap_or(0).min(4);
+        let keys: Vec<u16> = (0..count).filter_map(|i| number(&format!("{name}HKey{i}"))).map(|k| k as u16).collect();
+        if keys.is_empty() { Err("That shortcut is off in the NVIDIA app.".into()) } else { Ok(keys) }
+    }
+
+    /// Whether Instant Replay is recording. None without the NVIDIA app.
+    pub fn replay_on() -> Option<bool> {
+        number(REPLAY_ON).map(|v| v != 0)
+    }
+
+    fn set_replay(on: bool) -> Result<(), String> {
+        press(&shortcut("IRToggle")?);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(2500) {
+            if replay_on() == Some(on) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("The NVIDIA app did not switch Instant Replay.".into())
+    }
+
+    /// Saves the last moments, or starts Instant Replay when it is off, since until then there is
+    /// nothing to save. Returns whether a clip was asked for.
+    pub fn clip() -> Result<bool, String> {
+        if replay_on().ok_or("The NVIDIA app is not here.")? {
+            press(&shortcut("DVR")?);
+            return Ok(true);
+        }
+        set_replay(true).map(|_| false)
+    }
+
+    pub fn stop_replay() -> Result<(), String> {
+        if replay_on() == Some(true) { set_replay(false) } else { Ok(()) }
     }
 
     // ---------- microphones ----------
@@ -292,6 +340,18 @@ pub fn toggle_mic() -> Result<bool, String> {
     Err("Only on Windows.".into())
 }
 #[cfg(not(windows))]
+pub fn replay_on() -> Option<bool> {
+    None
+}
+#[cfg(not(windows))]
+pub fn clip() -> Result<bool, String> {
+    Err("Only on Windows.".into())
+}
+#[cfg(not(windows))]
+pub fn stop_replay() -> Result<(), String> {
+    Err("Only on Windows.".into())
+}
+#[cfg(not(windows))]
 pub fn toggle_work(_: &[Program]) -> Result<(), String> {
     Err("Only on Windows.".into())
 }
@@ -330,7 +390,7 @@ mod tests {
     #[cfg(windows)]
     fn live_os_reads_desktops_and_mics() {
         let d = desktops().expect("desktops");
-        println!("{} of {}, mics muted: {:?}", d.name(), d.all.len(), mic_muted());
+        println!("{} of {}, mics muted: {:?}, replay on: {:?}", d.name(), d.all.len(), mic_muted(), replay_on());
         assert!(d.current < d.all.len());
     }
 }

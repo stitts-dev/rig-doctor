@@ -13,7 +13,7 @@
 
   /**
    * A key's text. `state` is the app's last answer, or null when it didn't answer. `local` holds
-   * what a press brought back for a moment: `marked` (a time) `check` ({path, ms}, or "busy"),
+   * what a press brought back for a moment: `marked` (a time) `clipped`, `check` ({path, ms}, or "busy"),
    * and `seen`, when the newest waiting Claude session you already know about began to wait.
    */
   function face(kind, state, local = {}) {
@@ -62,6 +62,24 @@
         const d = state?.desktop;
         return d ? f("Desktop", d.name, d.code ? "tap to leave" : "tap for Code") : f("Desktop", DASH);
       }
+      case "clip": {
+        const c = state?.clip;
+        if (!c) return f("Clip", DASH);
+        if (local.clipped) return f("Clip", "Saved", "", true);
+        return c.on ? f("Clip", "Save", "hold to stop") : f("Clip", "Off", "tap to start");
+      }
+      case "match": {
+        const m = state?.match;
+        if (!m) return f("Match", DASH, state ? "no game" : "");
+        const s = Math.floor(m.seconds);
+        const time = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+        // The first minute has too few minions for a rate to mean anything.
+        return f(time, `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`);
+      }
+      case "globe": {
+        const g = state?.globe;
+        return g ? f("Globe", g.on ? "On" : "Off", "wallpaper") : f("Globe", DASH);
+      }
       default:
         return f("", DASH);
     }
@@ -87,6 +105,12 @@
         return "/mic";
       case "work":
         return "/work";
+      case "clip":
+        return held ? "/clip/stop" : "/clip";
+      case "match":
+        return "/open";
+      case "globe":
+        return "/globe";
       default:
         return null;
     }

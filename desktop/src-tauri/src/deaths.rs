@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 /// Match folder -> the player's deaths, game-clock seconds in order. A match with no entry wasn't
 /// read; an empty list means it was read and the player never died.
 const DEATHS_FILE: &str = "match-deaths.json";
-const API: &str = "https://127.0.0.1:2999/liveclientdata";
+pub(crate) const API: &str = "https://127.0.0.1:2999/liveclientdata";
 /// The API keeps the whole match's events, so a missed read loses nothing unless it is the last.
 const POLL: Duration = Duration::from_secs(5);
 /// Matches remembered, the newest kept.
@@ -35,7 +35,7 @@ pub struct Death {
 
 /// The same player, from names that may or may not carry a `#TAG`: the event list has used plain
 /// names while the active player's name can be a full Riot ID.
-fn same_player(a: &str, b: &str) -> bool {
+pub(crate) fn same_player(a: &str, b: &str) -> bool {
     let full = |s: &str| s.trim().to_lowercase();
     let name = |s: &str| full(s.split('#').next().unwrap_or(s));
     if a.contains('#') && b.contains('#') {

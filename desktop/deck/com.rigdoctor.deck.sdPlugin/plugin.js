@@ -6,6 +6,7 @@
   const POLL_MS = 1000;
   const CHECK_SHOWN_MS = 10_000;
   const MARK_SHOWN_MS = 5000;
+  const CLIP_SHOWN_MS = 3000;
   const { port, token } = window.RIG_DOCTOR ?? {};
 
   /** The keys on the deck now, by VSD Craft's id for each. */
@@ -108,10 +109,11 @@
       render();
     }
     try {
-      const r = await ask(path, "POST", path === "/check" ? 60_000 : path === "/work" ? 15_000 : 3000);
+      const r = await ask(path, "POST", path === "/check" ? 60_000 : path === "/work" ? 15_000 : 5000);
       if (path === "/check") showFor("check", { path: r.path, ms: r.ms }, CHECK_SHOWN_MS);
       if (path === "/mark") showFor("marked", r.at, MARK_SHOWN_MS);
-      if (path.startsWith("/panel/") || path === "/mic" || path === "/work") void poll();
+      if (path === "/clip" && r.saved) showFor("clipped", Date.now(), CLIP_SHOWN_MS);
+      void poll();
     } catch {
       if (path === "/check") delete local.check;
       render();

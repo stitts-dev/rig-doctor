@@ -20,7 +20,7 @@ The owner has a VSD Inside M18 deck (USB 5548:1000; 15 screen keys in 5x3, three
 |---|---|---|---|---|---|
 | Live | Claude | Ping | GPU / CPU | Mini screen | Best route |
 | Apps | Mic mute | Work desktop | Discord | Chrome | Warp |
-| Tools | (empty) | (empty) | (empty) | Screenshot | Lag marker |
+| Tools | Clip | Match | Globe wallpaper | Screenshot | Lag marker |
 | Buttons | Desktop left | All desktops | Desktop right | | |
 
 No game launchers, and no media keys: the keyboard below the deck has them (owner). **[call]** Lag marker takes the bottom-right corner, so it can be found by feel mid-game. Lock PC is dropped (Win+L does it). Opening Rig Doctor is a hold on Best route.
@@ -38,6 +38,9 @@ A hold is 600 ms or longer. **[call]** No key repeats what the mini screen shows
 | Best route | Path that measures faster in match logs, or "Not enough matches" | Light ping check of the path in use, shown for 10 s | Opens Rig Doctor |
 | Mic mute | "On"; white with "Muted" | Mutes every microphone, or gives back the ones it muted | - |
 | Work desktop | The Windows desktop that is up | Goes to "Code" (made the first time) and starts the `work` programs in `deck.json` that are not running; from there, goes back | - |
+| Clip | "Off", "Save", then "Saved" | Starts NVIDIA Instant Replay when it is off, else saves a clip | Stops Instant Replay |
+| Match | Game time, K/D/A, CS per minute, from League's Live Client Data API | Opens Rig Doctor | - |
+| Globe wallpaper | "On" or "Off" | Turns it on or off | - |
 | Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes | Opens the folder of marks |
 
 - Spike **[call]**: last reply is 30 ms or more above the one-minute average.

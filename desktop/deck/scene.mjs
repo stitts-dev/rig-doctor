@@ -19,6 +19,9 @@ const LIVE = [
   ["4,0", "mark", "Lag marker"],
   ["0,1", "mic", "Mic mute"],
   ["1,1", "work", "Work desktop"],
+  ["0,0", "clip", "Clip"],
+  ["1,0", "match", "Match"],
+  ["2,0", "globe", "Globe wallpaper"],
 ];
 
 /** Windows virtual key codes. */
