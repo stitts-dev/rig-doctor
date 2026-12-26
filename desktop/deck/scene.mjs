@@ -5,8 +5,6 @@ export const SCENE = "R1GD0C70-DECK-M180-0001-R1GD0CT0RDCK.sdProfile";
 
 /** Where each app is started from: the first Start menu shortcut that exists, or a file. */
 export const APPS = [
-  { at: "0,1", name: "League", icon: "league", links: ["Riot Games/League of Legends.lnk"] },
-  { at: "1,1", name: "Steam", icon: "steam", links: ["Steam/Steam.lnk"] },
   { at: "2,1", name: "Discord", icon: "discord", links: ["Discord Inc/Discord.lnk", "Discord.lnk"] },
   { at: "3,1", name: "Chrome", icon: "chrome", links: ["Google Chrome.lnk"] },
   { at: "4,1", name: "Warp", icon: "warp", links: ["Warp.lnk"] },

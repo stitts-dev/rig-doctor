@@ -19,11 +19,11 @@ The owner has a VSD Inside M18 deck (USB 5548:1000; 15 screen keys in 5x3, three
 | | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
 | Live | Claude | Ping | GPU / CPU | Mini screen | Best route |
-| Apps | League | Steam | Discord | Chrome | Warp |
+| Apps | (empty) | (empty) | Discord | Chrome | Warp |
 | Media | Previous | Play/Pause | Next | Screenshot | Lag marker |
 | Buttons | Volume down | Mute | Volume up | | |
 
-**[call]** Lag marker takes the bottom-right corner, so it can be found by feel mid-game. Lock PC is dropped (Win+L does it). Opening Rig Doctor is a hold on Best route.
+No game launchers (owner). **[call]** Lag marker takes the bottom-right corner, so it can be found by feel mid-game. Lock PC is dropped (Win+L does it). Opening Rig Doctor is a hold on Best route.
 
 ## Live keys
 

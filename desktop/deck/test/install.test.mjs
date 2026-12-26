@@ -21,12 +21,12 @@ function setup(t) {
 
 test("scene_places_every_key", () => {
   const { Actions } = buildScene(paths);
-  assert.equal(Object.keys(Actions).length, 18);
+  assert.equal(Object.keys(Actions).length, 16);
   assert.equal(Actions["0,2"].UUID, "com.rigdoctor.deck.claude");
   assert.equal(Actions["4,2"].UUID, "com.rigdoctor.deck.route");
-  assert.equal(Actions["0,1"].Settings.path, "C:/League.lnk");
+  assert.equal(Actions["2,1"].Settings.path, "C:/Discord.lnk");
   assert.equal(Actions["4,0"].UUID, "com.rigdoctor.deck.mark");
-  assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 18);
+  assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 16);
 });
 
 test("every icon and plugin action the scene names exists", () => {
@@ -88,10 +88,10 @@ test("remove_restores_the_folder_listing", (t) => {
 
 test("missing_app_is_left_empty_and_reported", (t) => {
   const { o } = setup(t);
-  const { Steam, ...rest } = paths;
-  assert.ok(install({ ...o, paths: rest }).some((l) => l.includes("Steam")));
+  const { Discord, ...rest } = paths;
+  assert.ok(install({ ...o, paths: rest }).some((l) => l.includes("Discord")));
   const scene = JSON.parse(fs.readFileSync(path.join(o.dockDir, "profiles", SCENE, "manifest.json"), "utf8"));
-  assert.equal(scene.Actions["1,1"], undefined);
+  assert.equal(scene.Actions["2,1"], undefined);
 });
 
 test("apps are found by their shortcut", (t) => {
