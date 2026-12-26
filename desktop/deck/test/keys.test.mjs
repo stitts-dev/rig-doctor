@@ -95,3 +95,28 @@ test("actions", () => {
   assert.equal(action("split", 0), "/arrange/split");
   assert.equal(action("other", 0), null);
 });
+
+test("tarkov", () => {
+  const ago = (min) => new Date(Date.now() - min * 60_000 - 500).toISOString();
+  const raid = { map: "Lighthouse", minutes: 40, server: "Toronto", scav: false, since: ago(12) };
+  const last = { map: "Lighthouse", server: "Toronto", ping: 45.6 };
+  const on = (tarkov) => ({ ...state, tarkov });
+  const lines = (r) => face("match", on({ raid: { ...raid, ...r } })).lines;
+  assert.deepEqual(lines({}), ["Lighthouse", "27:59", "left"]);
+  assert.deepEqual(lines({ scav: true }), ["Lighthouse", "12:00", "in raid"]);
+  assert.deepEqual(lines({ minutes: null }), ["Lighthouse", "12:00", "in raid"]);
+  assert.deepEqual(lines({ since: null }), ["Lighthouse", "Loading", ""]);
+  assert.equal(lines({ since: ago(50) })[1], "0:00");
+  assert.deepEqual(look("route", on({ raid, last })), ["route", "Toronto", false, false]);
+  assert.equal(look("route", on({ raid: { ...raid, server: null } }))[1], "This PC");
+  assert.equal(look("route", on({ raid: null, last }))[1], "46 ms");
+  for (const kind of ["match", "route"]) assert.deepEqual(look(kind, on({ raid: null, last: null })).slice(1), ["No raid", false, true]);
+  for (const kind of [...LAYOUTS, "work"]) {
+    assert.equal(face(kind, on({ raid })).off, true, kind);
+    assert.equal(action(kind, 0, on({ raid })), null, kind);
+    assert.ok(action(kind, 0, state), kind);
+  }
+  assert.equal(action("match", 0, on({})), "/panel/quests");
+  assert.equal(action("route", 600, on({})), "/panel/raid");
+  assert.equal(action("mic", 0, on({})), "/mic");
+});

@@ -97,6 +97,8 @@ pub struct Snapshot {
     pub down_mbps: f64,
     pub up_mbps: f64,
     pub ingame: Option<InGame>,
+    /// Set while Escape from Tarkov runs, in front or not.
+    pub tarkov: Option<crate::tarkov::Tarkov>,
     /// The page a deck key is holding on screen. None while the pages change by themselves.
     pub hold: Option<Page>,
     /// Milliseconds since the sampler last finished a pass. Large means the numbers are stale.
@@ -111,14 +113,25 @@ pub enum Page {
     Clock,
     Net,
     Sys,
+    Raid,
+    Quests,
+    Items,
 }
 
 impl Page {
-    pub fn next(self) -> Page {
+    /// Whether the page exists only while Tarkov runs.
+    pub fn tarkov(self) -> bool {
+        matches!(self, Page::Raid | Page::Quests | Page::Items)
+    }
+
+    pub fn next(self, tarkov: bool) -> Page {
         match self {
             Page::Clock => Page::Net,
             Page::Net => Page::Sys,
-            Page::Sys => Page::Clock,
+            Page::Sys if tarkov => Page::Raid,
+            Page::Raid if tarkov => Page::Quests,
+            Page::Quests if tarkov => Page::Items,
+            _ => Page::Clock,
         }
     }
 }
@@ -271,13 +284,18 @@ pub fn is_game(exe: &str, path: Option<&str>, fullscreen: bool, gpu_util: Option
 /// name and install folder only: without a window to look at, "fullscreen" means nothing.
 #[cfg(windows)]
 pub fn running_game() -> Option<String> {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().find_map(|p| {
-        let exe = p.name().to_string_lossy().into_owned();
-        let path = p.exe().map(|e| e.to_string_lossy().into_owned());
-        is_game(&exe, path.as_deref(), false, None).then(|| game_name(&exe, ""))
-    })
+    win::programs().into_iter().find_map(|(pid, exe)| is_game(&exe, win::path_of(pid).as_deref(), false, None).then(|| game_name(&exe, "")))
+}
+
+/// Where a running program was started from, by its file name. None when it isn't running.
+#[cfg(windows)]
+pub fn program_path(exe: &str) -> Option<String> {
+    win::programs().into_iter().filter(|(_, name)| name.eq_ignore_ascii_case(exe)).find_map(|(pid, _)| win::path_of(pid))
+}
+
+#[cfg(not(windows))]
+pub fn program_path(_: &str) -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -345,6 +363,7 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
         *panel.shown.lock().map_err(|e| e.to_string())? = page;
     }
     let mut snap = read(&panel)?;
+    snap.tarkov = app.state::<Arc<crate::tarkov::Watch>>().now();
     if snap.mode == "game" && snap.league {
         let dir = crate::app_dir(&app);
         snap.ingame = crate::relay::blocking(move || Ok(crate::matches::live(&dir))).await?.and_then(|m| ingame_of(&m.samples));
@@ -526,6 +545,9 @@ mod win {
     use std::collections::{HashSet, VecDeque};
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
@@ -703,6 +725,45 @@ mod win {
         }
     }
 
+    /// Every running program's id and file name. The list comes from Windows, so nothing on it is
+    /// opened: a game's anti-cheat has no reason to notice.
+    pub fn programs() -> Vec<(u32, String)> {
+        let mut all = Vec::new();
+        // SAFETY: the entry is a live local that says its own size, and the handle is checked before
+        // use and closed once.
+        unsafe {
+            let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if list == INVALID_HANDLE_VALUE {
+                return all;
+            }
+            let mut p = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
+            let mut more = Process32FirstW(list, &mut p) != 0;
+            while more {
+                let len = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
+                all.push((p.th32ProcessID, String::from_utf16_lossy(&p.szExeFile[..len])));
+                more = Process32NextW(list, &mut p) != 0;
+            }
+            CloseHandle(list);
+        }
+        all
+    }
+
+    /// The file a program was started from. Asks only for the right to its name, never to its memory.
+    pub fn path_of(pid: u32) -> Option<String> {
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        // SAFETY: the handle is checked before use and closed once, and `len` is the buffer's length.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut len) != 0;
+            CloseHandle(h);
+            ok.then(|| String::from_utf16_lossy(&path[..len as usize]))
+        }
+    }
+
     fn read_gpu() -> Option<Gpu> {
         let text = crate::run_capture("nvidia-smi", &["--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]).ok()?;
         parse_gpu(&text)
@@ -780,11 +841,13 @@ mod win {
 
             let mut focus = None;
             if let Some(fg) = foreground().filter(|f| f.pid != me) {
-                let pid = sysinfo::Pid::from_u32(fg.pid);
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-                if let Some(p) = sys.process(pid) {
-                    let exe = p.name().to_string_lossy().into_owned();
-                    let path = p.exe().map(|e| e.to_string_lossy().into_owned());
+                let path = path_of(fg.pid);
+                // Without a path its name is still on Windows' own list.
+                let exe = match &path {
+                    Some(p) => p.rsplit('\\').next().map(str::to_string),
+                    None => programs().into_iter().find(|(pid, _)| *pid == fg.pid).map(|(_, name)| name),
+                };
+                if let Some(exe) = exe {
                     if games.contains(&fg.pid) || is_game(&exe, path.as_deref(), fg.fullscreen, gpu.as_ref().map(|g| g.util_pct)) {
                         if games.len() > 64 {
                             games.clear();
@@ -810,6 +873,7 @@ mod win {
                 down_mbps: round1(down as f64 * 8.0 / 1e6 / secs),
                 up_mbps: round1(up as f64 * 8.0 / 1e6 / secs),
                 ingame: None,
+                tarkov: None,
                 hold: None,
                 age_ms: 0,
             };
@@ -827,7 +891,19 @@ mod tests {
 
     #[test]
     fn page_next_cycles() {
-        assert_eq!([Page::Clock.next(), Page::Net.next(), Page::Sys.next()], [Page::Net, Page::Sys, Page::Clock]);
+        let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov); p }).take(n).collect::<Vec<_>>();
+        assert_eq!(from(Page::Clock, false, 3), [Page::Net, Page::Sys, Page::Clock]);
+        assert_eq!(from(Page::Clock, true, 6), [Page::Net, Page::Sys, Page::Raid, Page::Quests, Page::Items, Page::Clock]);
+        assert_eq!(Page::Quests.next(false), Page::Clock, "the game closed while its page was up");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn programs_and_their_paths() {
+        let me = std::process::id();
+        let (_, name) = win::programs().into_iter().find(|(pid, _)| *pid == me).expect("this test is running");
+        assert!(program_path(&name).unwrap().ends_with(&name));
+        assert_eq!(program_path("no-such-program.exe"), None);
     }
 
     #[test]

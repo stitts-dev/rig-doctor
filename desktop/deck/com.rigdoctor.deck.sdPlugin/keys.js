@@ -10,6 +10,26 @@
   const key = (icon, text, { alert = false, off = false } = {}) => ({ icon, text, alert, off });
   const none = (icon) => key(icon, DASH, { off: true });
 
+  /** Keys that move windows or change desktops. In Tarkov a press would pull the player out. */
+  const LEAVES = ["work", "split", "main", "grid", "undo"];
+
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+  /** The Match key in Tarkov: the map, and the time left. A Scav's raid was already running. */
+  function raidFace(raid) {
+    if (!raid) return key("trophy", "No raid", { off: true });
+    if (!raid.since) return { lines: [raid.map, "Loading", ""], alert: false };
+    const gone = Math.max(0, (Date.now() - new Date(raid.since)) / 1000);
+    if (raid.scav || !raid.minutes) return { lines: [raid.map, clock(gone), "in raid"], alert: false };
+    return { lines: [raid.map, clock(Math.max(0, raid.minutes * 60 - gone)), "left"], alert: false };
+  }
+
+  /** The Route key in Tarkov: where the server is, then how the last raid's ping was. */
+  function serverFace({ raid, last }) {
+    if (raid) return key("route", raid.server ?? "This PC");
+    return last ? key("route", `${n(last.ping)} ms`) : key("route", "No raid", { off: true });
+  }
+
   /**
    * A key's icon and the words under it, or `lines` for the one key that is all numbers. `state` is
    * the app's last answer, or null when it didn't answer. `local` holds what a press brought back
@@ -17,6 +37,11 @@
    * Claude session you already know about began to wait.
    */
   function face(kind, state, local = {}) {
+    if (state?.tarkov) {
+      if (kind === "match") return raidFace(state.tarkov.raid);
+      if (kind === "route") return serverFace(state.tarkov);
+      if (LEAVES.includes(kind)) return { ...face(kind, { ...state, tarkov: null }, local), off: true };
+    }
     switch (kind) {
       case "claude": {
         const c = state?.claude;
@@ -68,9 +93,8 @@
         const m = state?.match;
         if (!m) return key("trophy", state ? "No match" : DASH, { off: true });
         const s = Math.floor(m.seconds);
-        const time = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
         // The first minute has too few minions for a rate to mean anything.
-        return { lines: [time, `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`], alert: false };
+        return { lines: [clock(s), `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`], alert: false };
       }
       case "globe": {
         const g = state?.globe;
@@ -96,7 +120,12 @@
   const HOLD = { panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
 
   /** The request a press makes, or null. */
-  function action(kind, heldMs) {
+  function action(kind, heldMs, state) {
+    if (state?.tarkov) {
+      if (kind === "match") return "/panel/quests";
+      if (kind === "route") return "/panel/raid";
+      if (LEAVES.includes(kind)) return null;
+    }
     return (heldMs >= HOLD_MS && HOLD[kind]) || PRESS[kind] || null;
   }
 

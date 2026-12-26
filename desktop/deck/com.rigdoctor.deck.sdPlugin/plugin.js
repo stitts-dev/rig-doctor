@@ -113,7 +113,7 @@
   }
 
   async function press(context, kind, heldMs) {
-    const path = Keys.action(kind, heldMs);
+    const path = Keys.action(kind, heldMs, state);
     if (!path || (path === "/check" && local.check === "busy")) return;
     if (path === "/check") {
       local.check = "busy";

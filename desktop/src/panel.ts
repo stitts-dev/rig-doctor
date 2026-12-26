@@ -27,6 +27,16 @@ interface InGame {
   loss_pct: number;
   history: number[];
 }
+interface Tarkov {
+  raid: { map: string; minutes: number | null; server: string | null; scav: boolean; since: string | null } | null;
+  last: { map: string; server: string | null; ping: number } | null;
+  /** Null until the public quest data has been read. */
+  needs: {
+    quests: number;
+    goals: { quest: string; text: string; count: number; maps: string[] }[];
+    items: { name: string; count: number; found_in_raid: boolean; quest: string }[];
+  } | null;
+}
 interface Snapshot {
   mode: "idle" | "game";
   game: string | null;
@@ -40,22 +50,33 @@ interface Snapshot {
   down_mbps: number;
   up_mbps: number;
   ingame: InGame | null;
+  /** Set while Escape from Tarkov runs. */
+  tarkov: Tarkov | null;
   /** The page a deck key is holding, or null while pages change by themselves. */
   hold: Page | null;
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys";
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items";
+const PAGES: Page[] = ["clock", "net", "sys", "raid", "quests", "items"];
+const TARKOV_PAGES: Page[] = ["raid", "quests", "items"];
+type Mode = Snapshot["mode"] | "raid" | "hideout";
 
 /** Pages each mode moves through, with how long each stays up, in seconds. */
-const ROTATION: Record<Snapshot["mode"], [Page, number][]> = {
+const ROTATION: Record<Mode, [Page, number][]> = {
   idle: [["clock", 40], ["sys", 10], ["net", 10]],
   game: [["net", 20], ["sys", 10]],
+  // Tarkov, in a raid and between raids.
+  raid: [["raid", 15], ["quests", 24], ["items", 16]],
+  hideout: [["quests", 24], ["items", 16], ["net", 8], ["sys", 8]],
 };
 /** Numbers older than this are shown as stale. The sampler writes once a second. */
 const STALE_MS = 5000;
 /** GPU temperature that brings the hardware page forward. */
 const GPU_HOT_C = 85;
+/** Rows of a long list that fit at once, and how long each set of them stays up, in seconds. */
+const ROWS = 3;
+const ROWS_S = 8;
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T;
 const stage = $("stage");
@@ -94,7 +115,7 @@ function dateLine(): string {
 
 // ---------- pages ----------
 
-let mode: Snapshot["mode"] = "idle";
+let mode: Mode = "idle";
 let step = 0;
 let stepStarted = Date.now();
 let shown: Page = "clock";
@@ -102,14 +123,14 @@ let shown: Page = "clock";
 function show(page: Page, pages: Page[]): void {
   shown = page;
   stage.dataset.page = page;
-  for (const p of ["clock", "net", "sys"] as Page[]) $(`page-${p}`).setAttribute("aria-hidden", String(p !== page));
+  for (const p of PAGES) $(`page-${p}`).setAttribute("aria-hidden", String(p !== page));
   if (dots.childElementCount !== pages.length) dots.replaceChildren(...pages.map(() => document.createElement("i")));
   [...dots.children].forEach((d, i) => d.classList.toggle("on", pages[i] === page));
 }
 
 /** Picks the page to show now: a problem's page first, then one held from the deck, else the mode's rotation. */
 function advance(snap: Snapshot | null): void {
-  const next = snap?.mode ?? "idle";
+  const next: Mode = snap?.tarkov ? (snap.tarkov.raid ? "raid" : "hideout") : (snap?.mode ?? "idle");
   if (next !== mode) {
     mode = next;
     step = 0;
@@ -122,7 +143,9 @@ function advance(snap: Snapshot | null): void {
   }
   const pages = rotation.map(([p]) => p);
   const pinned: Page | null = snap && !snap.line.online ? "net" : snap?.gpu && snap.gpu.temp_c >= GPU_HOT_C ? "sys" : null;
-  show(pinned ?? snap?.hold ?? rotation[step][0], pages);
+  // Tarkov can close while a deck key holds one of its pages.
+  const hold = snap?.hold && (snap.tarkov || !TARKOV_PAGES.includes(snap.hold)) ? snap.hold : null;
+  show(pinned ?? hold ?? rotation[step][0], pages);
 }
 
 // ---------- rendering ----------
@@ -173,12 +196,97 @@ function bar(id: string, share: number, hot: boolean): void {
   fill.parentElement?.classList.toggle("hot", hot);
 }
 
+// ---------- Tarkov ----------
+
+interface Row {
+  lead?: string;
+  text: string;
+  under: string;
+}
+
+/** Shows a list a few rows at a time, starting from the top each time its page comes up. */
+const lists: Partial<Record<Page, { from: number; html: string }>> = {};
+function rows(page: Page, title: string, all: Row[], empty: string): void {
+  const list = (lists[page] ??= { from: Date.now(), html: "" });
+  if (shown !== page) list.from = Date.now();
+  const sets = Math.max(1, Math.ceil(all.length / ROWS));
+  const set = Math.floor((Date.now() - list.from) / 1000 / ROWS_S) % sets;
+  text(`${page}Label`, sets > 1 ? `${title} · ${set + 1}/${sets}` : title);
+  const now: Row[] = all.length ? all.slice(set * ROWS, (set + 1) * ROWS) : [{ text: empty, under: "" }];
+  const key = JSON.stringify(now);
+  if (key === list.html) return;
+  list.html = key;
+  const el = (tag: string, words: string, cls = ""): HTMLElement => Object.assign(document.createElement(tag), { textContent: words, className: cls });
+  $(`${page}List`).replaceChildren(
+    ...now.map((r) => {
+      const li = document.createElement("li");
+      const box = document.createElement("div");
+      box.append(el("p", r.text), el("span", r.under, "label"));
+      if (r.lead) li.append(el("b", r.lead));
+      li.append(box);
+      return li;
+    }),
+  );
+}
+
+const minutes = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function renderTarkov({ raid, last, needs }: Tarkov, snap: Snapshot): void {
+  if (raid?.since) {
+    const gone = Math.max(0, (Date.now() - new Date(raid.since).getTime()) / 1000);
+    // A Scav joins a raid already running, so only the time since is known.
+    const left = raid.minutes && !raid.scav ? Math.max(0, raid.minutes * 60 - gone) : null;
+    text("raidLabel", left == null ? "Time in raid" : "Time left");
+    text("raidTime", minutes(left ?? gone));
+  } else {
+    text("raidLabel", raid ? "Loading" : last ? `Last raid · ${last.map} · average ping` : "No raid");
+    if (!raid && last) unit("raidTime", ms(last.ping), "ms");
+    else text("raidTime", DASH);
+  }
+  text("raidServer", (raid ? (raid.server ?? "This PC") : last?.server) ?? DASH);
+  if (snap.line.online) unit("raidPing", ms(snap.line.avg_ms), "ms");
+  else text("raidPing", "Off");
+  if (snap.gpu) unit("raidGpu", String(snap.gpu.temp_c), "°C");
+  else text("raidGpu", DASH);
+  unit("raidCpu", String(Math.round(snap.cpu_pct)), "%");
+
+  if (!needs) {
+    for (const p of ["quests", "items"] as Page[]) rows(p, p, [], "Waiting for quest data");
+    return;
+  }
+  const { goals, items } = needs;
+  if (raid) {
+    const here = goals.filter((g) => g.maps.includes(raid.map));
+    const anywhere = goals.filter((g) => !g.maps.length);
+    const row = (g: (typeof goals)[number], where = ""): Row => ({ lead: g.count > 1 ? `${g.count}×` : undefined, text: g.text, under: g.quest + where });
+    rows("quests", `To do on ${raid.map}`, [...here.map((g) => row(g)), ...anywhere.map((g) => row(g, " · any map"))], "No quest goals on this map");
+  } else {
+    const byMap = new Map<string, Set<string>>();
+    const byQuest = new Map<string, Set<string>>();
+    for (const g of goals) {
+      const maps = byQuest.get(g.quest) ?? new Set<string>();
+      byQuest.set(g.quest, maps);
+      for (const m of g.maps) {
+        maps.add(m);
+        byMap.set(m, (byMap.get(m) ?? new Set<string>()).add(g.quest));
+      }
+    }
+    // Quests that only want things handed over have no goal in a raid. The items page has them.
+    for (const i of items) if (!byQuest.has(i.quest)) byQuest.set(i.quest, new Set());
+    const best = [...byMap].sort((a, b) => b[1].size - a[1].size)[0];
+    const title = best && best[1].size > 1 ? `Quests · most on ${best[0]} (${best[1].size})` : "Quests";
+    rows("quests", title, [...byQuest].map(([quest, maps]) => ({ text: quest, under: [...maps].join(", ") || "Any map" })), "No active quests in the logs");
+  }
+  rows("items", "Looking for", items.map((i) => ({ lead: `${i.count}×`, text: i.name, under: `${i.found_in_raid ? "Found in raid · " : ""}${i.quest}` })), "No items needed");
+}
+
 function render(snap: Snapshot): void {
   const { line, gpu, ingame } = snap;
-  const idle = snap.mode === "idle";
+  const idle = snap.mode === "idle" && !snap.tarkov;
 
   // Header and footer: what the panel is reacting to.
-  text("ctx", idle ? (shown === "clock" ? dateLine() : (snap.focus ?? "Desktop")) : (snap.game ?? "Game"));
+  text("ctx", idle ? (shown === "clock" ? dateLine() : (snap.focus ?? "Desktop")) : (snap.tarkov ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
+  if (snap.tarkov) renderTarkov(snap.tarkov, snap);
   text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
 
   // Clock page strip.

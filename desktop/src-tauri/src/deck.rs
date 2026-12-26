@@ -63,8 +63,8 @@ fn fresh(snap: &Snapshot) -> bool {
 
 /// The page after the one asked for last. The panel says what it shows only once a second, so a
 /// quick second press steps on from the held page, not from what is still on screen.
-fn next_page(hold: Option<Page>, shown: Page) -> Page {
-    hold.unwrap_or(shown).next()
+fn next_page(hold: Option<Page>, shown: Page, tarkov: bool) -> Page {
+    hold.unwrap_or(shown).next(tarkov)
 }
 
 /// How many Claude sessions wait and work, and when the newest of the waiting ones began to.
@@ -239,6 +239,15 @@ impl App {
         Ok(json!({ "ok": true }))
     }
 
+    fn tarkov(&self) -> Option<crate::tarkov::Tarkov> {
+        self.app.state::<Arc<crate::tarkov::Watch>>().now()
+    }
+
+    fn hold_tarkov(&self, page: Page) -> Result<Value, String> {
+        self.tarkov().ok_or("Tarkov isn't running.")?;
+        self.hold(|_| Ok(Some(page)))
+    }
+
     fn check(&self) -> Result<Value, String> {
         if self.checking.swap(true, Ordering::SeqCst) {
             return Err("Already checking.".into());
@@ -278,6 +287,8 @@ impl Host for App {
         state["desktop"] = json!(crate::desk::desktops().map(|d| json!({ "name": d.name(), "code": d.on_code() })));
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
+        // The mini screen has the quests. The keys have room for the raid.
+        state["tarkov"] = json!(self.tarkov().map(|t| json!({ "raid": t.raid, "last": t.last })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -286,10 +297,12 @@ impl Host for App {
         Some(match path {
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
             "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
+            "/panel/raid" => self.hold_tarkov(Page::Raid),
+            "/panel/quests" => self.hold_tarkov(Page::Quests),
             "/panel/next" => self.hold(|p| {
                 let held = *p.hold.lock().map_err(|e| e.to_string())?;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(next_page(held, shown)))
+                Ok(Some(next_page(held, shown, self.tarkov().is_some())))
             }),
             "/panel/auto" => self.hold(|_| Ok(None)),
             "/claude" => open_claude(),
@@ -458,8 +471,8 @@ mod tests {
 
     #[test]
     fn quick_presses_step_from_the_held_page() {
-        let first = next_page(None, Page::Clock);
-        assert_eq!((first, next_page(Some(first), Page::Clock)), (Page::Net, Page::Sys));
+        let first = next_page(None, Page::Clock, false);
+        assert_eq!((first, next_page(Some(first), Page::Clock, false)), (Page::Net, Page::Sys));
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
         assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
     }

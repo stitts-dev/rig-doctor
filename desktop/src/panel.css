@@ -29,7 +29,10 @@ b { font-weight: 700; }
 .page { position: absolute; inset: 112px 30px 44px; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; transition: opacity 0.35s; pointer-events: none; }
 #stage[data-page="clock"] #page-clock,
 #stage[data-page="net"] #page-net,
-#stage[data-page="sys"] #page-sys { opacity: 1; }
+#stage[data-page="sys"] #page-sys,
+#stage[data-page="raid"] #page-raid,
+#stage[data-page="quests"] #page-quests,
+#stage[data-page="items"] #page-items { opacity: 1; }
 
 #page-clock { inset: 60px 30px 44px; }
 .time { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 200px; font-weight: 700; line-height: 1; letter-spacing: -0.04em; }
@@ -53,6 +56,15 @@ b { font-weight: 700; }
 .bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ink-3); transition: width 0.8s ease, background 0.4s; }
 .bar.hot i { background: var(--ink); }
 .meter.off .bar { visibility: hidden; height: 0; margin: 0; }
+
+/* Quests and items: a few rows at a time, readable from a chair. panel.ts turns the pages. */
+.list { justify-content: flex-start; gap: 10px; }
+.list ul { list-style: none; padding: 0; flex: 1; display: flex; flex-direction: column; }
+.list li { height: 94px; display: flex; gap: 18px; align-items: center; border-top: 1px solid var(--line); }
+.list li > div { flex: 1; min-width: 0; }
+.list li p { font-size: 25px; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.list li .label { display: block; font-size: 15px; letter-spacing: 0.08em; overflow: hidden; text-overflow: ellipsis; }
+.list li b { min-width: 62px; font-size: 40px; }
 
 #foot { position: absolute; inset: auto 30px 12px; height: 20px; display: flex; justify-content: space-between; align-items: center; }
 #dots { display: flex; gap: 6px; }

@@ -33,6 +33,7 @@ pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod tarkov;
 pub mod update;
 pub mod wallpaper;
 
@@ -798,6 +799,7 @@ pub fn run() {
             app.manage(geoip::GeoDb::load(dir.join("geoip")));
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
+            tarkov::start(app.handle());
             deck::start(app.handle());
             update::start(app.handle());
             wallpaper::start(app.handle());
