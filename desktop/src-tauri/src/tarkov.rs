@@ -125,7 +125,8 @@ enum Event {
     Profile(String),
     /// The map being loaded, by its file. The only word on the map when the raid has no server.
     Loading(String),
-    Joined { profile: String, map: String, server: Option<String> },
+    /// `id` is the raid's own, the same again on a reconnect.
+    Joined { id: String, profile: String, map: String, server: Option<String> },
     Began,
     Ping(f64),
     Quest(String, Quest),
@@ -155,6 +156,7 @@ fn event_in(line: &str) -> Option<Event> {
     }
     if line.contains("profileStatus:") {
         return Some(Event::Joined {
+            id: after(line, "shortId:", &[',', '\''])?.into(),
             profile: after(line, "Profileid:", &[',', '\''])?.into(),
             map: after(line, "Location:", &[',', '\''])?.into(),
             server: after(line, "Sid:", &[',', '\'']).and_then(city),
@@ -265,6 +267,10 @@ struct Log {
     pmc: Option<String>,
     loading: Option<String>,
     raid: Option<Raid>,
+    /// The id of the raid last joined, and when that raid began. Kept when the game restarts, so
+    /// coming back to a raid doesn't start its clock again.
+    id: String,
+    began: Option<(String, String)>,
     /// The raid last joined, kept for the ping that is logged as it ends.
     joined: Option<Raid>,
     last: Option<Last>,
@@ -289,19 +295,23 @@ impl Log {
                 self.raid = None;
             }
             Event::Loading(file) => self.loading = Some(file),
-            Event::Joined { profile, map, server } => {
+            Event::Joined { id, profile, map, server } => {
+                self.id = id;
                 let scav = self.pmc.as_ref().is_some_and(|p| *p != profile);
                 self.raid = Some(raid_on(MAPS.iter().find(|m| m.log == map), &map, server, scav));
                 self.joined = self.raid.clone();
             }
             Event::Began => {
                 if self.raid.is_none() {
+                    self.id.clear();
                     // No server was named, so it is played on this PC, on the map just loaded.
                     let Some(file) = &self.loading else { return };
                     self.raid = Some(raid_on(MAPS.iter().find(|m| m.file == file), file, None, false));
                 }
                 if let Some(r) = &mut self.raid {
-                    r.since = Some(at.into());
+                    let began = self.began.take().filter(|(id, _)| !id.is_empty() && *id == self.id).unwrap_or((self.id.clone(), at.into()));
+                    r.since = Some(began.1.clone());
+                    self.began = Some(began);
                 }
             }
             Event::Ping(ping) => {
@@ -924,6 +934,27 @@ mod tests {
         let l = log(&text);
         assert_eq!(l.raid, None);
         assert_eq!(l.last, Some(Last { map: "Lighthouse".into(), server: Some("Toronto".into()), ping: 45.625 }));
+    }
+
+    #[test]
+    fn coming_back_to_a_raid_keeps_its_clock() {
+        let began = |time| line(time, "GameStarted:1(1) real:1(1) diff:0");
+        let sid = "us-chi01lgs018_x";
+        let mut l = log(&(joined("19:31:03", PMC, "Woods", sid) + &began("19:32:10")));
+        for (at, e) in events_in(&(joined("19:40:00", PMC, "Woods", sid).replace("GameCreate", "GameReconnect") + &began("19:40:20"))) {
+            l.take(&at, e);
+        }
+        assert_eq!(l.raid.as_ref().unwrap().since.as_deref(), Some("2026-12-08T19:32:10.000"));
+        l.restart();
+        for (at, e) in events_in(&(joined("19:45:00", PMC, "Woods", sid) + &began("19:45:20") + &picked("20:00:00", PMC) + &joined("20:05:00", PMC, "Woods", sid).replace("ABC123", "DEF456") + &began("20:06:00"))) {
+            if at.contains("19:45:20") {
+                l.take(&at, e);
+                assert_eq!(l.raid.as_ref().unwrap().since.as_deref(), Some("2026-12-08T19:32:10.000"), "after a crash too");
+            } else {
+                l.take(&at, e);
+            }
+        }
+        assert_eq!(l.raid.unwrap().since.as_deref(), Some("2026-12-08T20:06:00.000"), "another raid has its own");
     }
 
     #[test]
