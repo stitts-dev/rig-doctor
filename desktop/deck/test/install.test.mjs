@@ -3,16 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { findApps, install, remove } from "../install.mjs";
-import { APPS, buildScene, SCENE } from "../scene.mjs";
+import { install, remove } from "../install.mjs";
+import { buildScene, SCENE } from "../scene.mjs";
 
-const paths = Object.fromEntries(APPS.map((a) => [a.name, `C:/${a.name}.lnk`]));
 const icons = path.join(import.meta.dirname, "../icons");
 
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rig-doctor-deck-"));
   t.after(() => fs.rmSync(root, { recursive: true }));
-  const o = { dockDir: path.join(root, "dock"), appDir: path.join(root, "app"), paths, running: false };
+  const o = { dockDir: path.join(root, "dock"), appDir: path.join(root, "app"), running: false };
   fs.mkdirSync(path.join(o.dockDir, "profiles/MINE.sdProfile"), { recursive: true });
   fs.mkdirSync(path.join(o.dockDir, "plugins/other.sdPlugin"), { recursive: true });
   fs.writeFileSync(path.join(o.dockDir, "profiles/MINE.sdProfile/manifest.json"), '{"Name":"mine"}');
@@ -20,19 +19,18 @@ function setup(t) {
 }
 
 test("scene_places_every_key", () => {
-  const { Actions } = buildScene(paths);
+  const { Actions } = buildScene();
   assert.equal(Object.keys(Actions).length, 18);
   assert.equal(Actions["0,2"].UUID, "com.rigdoctor.deck.claude");
   assert.equal(Actions["4,2"].UUID, "com.rigdoctor.deck.route");
-  assert.equal(Actions["2,1"].Settings.path, "C:/Discord.lnk");
-  assert.equal(Actions["4,0"].UUID, "com.rigdoctor.deck.mark");
+  assert.equal(Actions["4,1"].UUID, "com.rigdoctor.deck.grid");
   assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 18);
 });
 
 test("every icon and plugin action the scene names exists", () => {
   const plugin = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../com.rigdoctor.deck.sdPlugin/manifest.json"), "utf8"));
   const known = plugin.Actions.map((a) => a.UUID);
-  for (const a of Object.values(buildScene(paths).Actions)) {
+  for (const a of Object.values(buildScene().Actions)) {
     if (a.States[0].Image) assert.ok(fs.existsSync(path.join(icons, a.States[0].Image)), a.States[0].Image);
     if (a.UUID.startsWith("com.rigdoctor")) assert.ok(known.includes(a.UUID), a.UUID);
   }
@@ -86,14 +84,6 @@ test("remove_restores_the_folder_listing", (t) => {
   assert.deepEqual(list().filter((f) => !f.includes("profiles-backup-") && f !== "app"), before);
 });
 
-test("missing_app_is_left_empty_and_reported", (t) => {
-  const { o } = setup(t);
-  const { Discord, ...rest } = paths;
-  assert.ok(install({ ...o, paths: rest }).some((l) => l.includes("Discord")));
-  const scene = JSON.parse(fs.readFileSync(path.join(o.dockDir, "profiles", SCENE, "manifest.json"), "utf8"));
-  assert.equal(scene.Actions["2,1"], undefined);
-});
-
 test("work apps are written once and then left to the user", (t) => {
   const { o } = setup(t);
   const file = path.join(o.appDir, "deck.json");
@@ -106,10 +96,4 @@ test("work apps are written once and then left to the user", (t) => {
   const second = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.equal(second.work[0].run, "C:/a.exe");
   assert.equal(second.auto_clip, false);
-});
-
-test("apps are found by their shortcut", (t) => {
-  const { root } = setup(t);
-  fs.writeFileSync(path.join(root, "Warp.lnk"), "");
-  assert.deepEqual(Object.keys(findApps([root])), ["Warp"]);
 });

@@ -18,36 +18,37 @@ The owner has a VSD Inside M18 deck (USB 5548:1000; 15 screen keys in 5x3, three
 
 | | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
-| Live | Claude | Ping | GPU / CPU | Mini screen | Best route |
-| Apps | Mic mute | Work desktop | Discord | Chrome | Warp |
-| Tools | Clip | Match | Globe wallpaper | Screenshot | Lag marker |
+| Live | Claude | Network | Hardware | Mini screen | Best route |
+| Work | Mic mute | Work desktop | Split | Focus | Grid |
+| Tools | Clip | Match | Globe wallpaper | Screenshot | Put back |
 | Buttons | Desktop left | All desktops | Desktop right | | |
 
-No game launchers, and no media keys: the keyboard below the deck has them (owner). **[call]** Lag marker takes the bottom-right corner, so it can be found by feel mid-game. Lock PC is dropped (Win+L does it). Opening Rig Doctor is a hold on Best route.
+Changed by the owner after using it: no app launchers, no media keys (the keyboard below the deck has them), no lag marker, and no key repeats what the mini screen shows.
 
 ## Live keys
 
-A hold is 600 ms or longer. **[call]** No key repeats what the mini screen shows (owner, after seeing it on the desk).
+Each key is an icon with a word or two under it. Grey means off or nothing to show; a white key wants attention. A hold is 600 ms or longer.
 
 | Key | Shows | Press | Hold |
 |---|---|---|---|
-| Claude | Count waiting, or working when none wait; white key when a session starts waiting, until pressed or answered | Opens Claude | - |
-| Ping | "Network"; white with "Spike", "Lost" or "Off" when something is wrong | Panel shows Network | - |
-| GPU / CPU | "Hardware"; white with "Hot" at 85 °C | Panel shows Hardware | - |
+| Claude | Sessions waiting, or working; white when one starts waiting, until pressed or answered | Opens Claude | - |
+| Network | White with "Spike", "Lost" or "Offline" | Panel shows Network | - |
+| Hardware | White with "GPU hot" at 85 °C | Panel shows Hardware | - |
 | Mini screen | "Auto" or "Held" | Next page, held | Back to Auto |
-| Best route | Path that measures faster in match logs, or "Not enough matches" | Light ping check of the path in use, shown for 10 s | Opens Rig Doctor |
-| Mic mute | "On"; white with "Muted" | Mutes every microphone, or gives back the ones it muted | - |
+| Best route | The path that measures faster in match logs | Pings the path in use, shown for 10 s | Opens Rig Doctor |
+| Mic mute | "Live"; white with "Muted" | Mutes every microphone, or gives back the ones it muted | - |
 | Work desktop | The Windows desktop that is up | Goes to "Code" (made the first time) and starts the `work` programs in `deck.json` that are not running; from there, goes back | - |
-| Clip | "Off", "Save", then "Saved" | Starts NVIDIA Instant Replay when it is off, else saves a clip | Stops Instant Replay |
+| Split, Focus, Grid | - | Last two windows side by side; last one large with up to three stacked; all in even rows | - |
+| Put back | - | Undoes the last arrangement | - |
+| Clip | "Clips off", "Save clip", "Saved" | Starts NVIDIA Instant Replay when it is off, else saves a clip | Stops it |
 | Match | Game time, K/D/A, CS per minute, from League's Live Client Data API | Opens Rig Doctor | - |
-| Globe wallpaper | "On" or "Off" | Turns it on or off | - |
-| Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes of ping, and a clip when Instant Replay is on | Opens the folder of marks |
+| Globe wallpaper | On or off | Turns it on or off | - |
 
+- Arranging takes the windows on the screen in use, last used first. It never brings one to the front, and leaves alone anything that fills the screen (a game, a video) and windows running as administrator.
 - Spike **[call]**: last reply is 30 ms or more above the one-minute average.
 - **Change from the conversation:** a full direct-vs-relay test has to switch the tunnel, which raises the Windows admin prompt. So Best route never runs one. It shows the verdict from matches already logged, and a press only pings the current path.
 - A held page still gives way to the panel's own problem pages (offline, GPU hot). A hold is not kept across an app restart.
 - Instant Replay starts when a game opens and stops when it closes (`auto_clip` in `deck.json`). Stopping it by hand mid-game stays stopped until the next game.
-- A lag mark is one JSON line in `lag-marks.jsonl` in the app's data folder: time, game, ping history, jitter, loss, in-game numbers, GPU, CPU. No addresses.
 
 ## How it connects
 
@@ -61,7 +62,7 @@ VSD Craft runs the plugin's page, which polls Rig Doctor once a second on `127.0
 
 ## Look
 
-Black key, white ink, grey #7a7a7a for labels, inverted for alerts. No other colour. Static icons for the app and media keys match.
+Black key, white line icons, grey #7a7a7a when off, inverted for alerts. No other colour. Static icons for the app and media keys match.
 
 ## Install
 

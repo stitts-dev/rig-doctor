@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { APPS, buildScene, SCENE } from "./scene.mjs";
+import { buildScene, SCENE } from "./scene.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN = "com.rigdoctor.deck.sdPlugin";
@@ -36,22 +36,20 @@ function settings(file, work) {
   return { port: PORT, token: randomBytes(32).toString("hex"), work, auto_clip: true };
 }
 
-export function install({ dockDir, appDir, paths, work = [], running, dryRun, now = new Date() }) {
+export function install({ dockDir, appDir, work = [], running, dryRun, now = new Date() }) {
   const at = places({ dockDir, appDir });
   const backup = path.join(dockDir, `profiles-backup-${now.toISOString().replace(/[:.]/g, "-")}`);
-  const missing = APPS.filter((a) => !paths[a.name]).map((a) => a.name);
   const lines = [
     `Back up scenes to  ${backup}`,
     `Add the plugin     ${at.plugin}`,
     fs.existsSync(at.scene) ? `Keep your scene    ${at.scene}` : `Add one scene      ${at.scene}`,
     `Port and token     ${at.settings}`,
-    ...missing.map((name) => `Not found, so its key stays empty: ${name}`),
   ];
   if (dryRun) return lines;
   check({ dockDir, running });
 
   const set = settings(at.settings, work);
-  const scene = JSON.stringify(buildScene(paths), null, 4);
+  const scene = JSON.stringify(buildScene(), null, 4);
   fs.cpSync(at.profiles, backup, { recursive: true });
 
   fs.rmSync(at.plugin, { recursive: true, force: true });
@@ -75,16 +73,6 @@ export function remove({ dockDir, appDir, running }) {
   return [`Removed ${plugin}`, `Removed ${scene}`, `Removed ${file}`, "Backups of your scenes were left in place."];
 }
 
-/** The Start menu shortcut for each app that has one. */
-export function findApps(menus) {
-  const found = {};
-  for (const { name, links } of APPS) {
-    const file = links.flatMap((l) => menus.map((m) => path.join(m, l))).find((f) => fs.existsSync(f));
-    if (file) found[name] = file.replaceAll("\\", "/");
-  }
-  return found;
-}
-
 /** What the coding desktop opens: the editor on this project, and the terminal, where installed. */
 export function findWork(programs, project) {
   const at = (p) => path.join(programs, p).replaceAll("\\", "/");
@@ -93,7 +81,6 @@ export function findWork(programs, project) {
 
 function main(args) {
   const roaming = process.env.APPDATA;
-  const menu = "Microsoft/Windows/Start Menu/Programs";
   const where = {
     dockDir: path.join(roaming, "HotSpot", "StreamDock"),
     appDir: path.join(roaming, JSON.parse(fs.readFileSync(path.join(HERE, "../src-tauri/tauri.conf.json"), "utf8")).identifier),
@@ -101,7 +88,7 @@ function main(args) {
   };
   const lines = args.includes("--remove")
     ? remove(where)
-    : install({ ...where, paths: findApps([path.join(process.env.ProgramData, menu), path.join(roaming, menu)]), work: findWork(path.join(process.env.LOCALAPPDATA, "Programs"), path.join(HERE, "../..")), dryRun: args.includes("--dry-run") });
+    : install({ ...where, work: findWork(path.join(process.env.LOCALAPPDATA, "Programs"), path.join(HERE, "../..")), dryRun: args.includes("--dry-run") });
   console.log(lines.join("\n"));
 }
 

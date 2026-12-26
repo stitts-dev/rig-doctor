@@ -6,114 +6,98 @@
   const HOLD_MS = 600;
 
   const n = (v) => (v == null ? DASH : String(Math.round(v)));
-  const clock = (at) => {
-    const d = new Date(at);
-    return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}`;
-  };
+  /** `off` draws the icon grey: there is nothing to show, or what it stands for is off. */
+  const key = (icon, text, { alert = false, off = false } = {}) => ({ icon, text, alert, off });
+  const none = (icon) => key(icon, DASH, { off: true });
 
   /**
-   * A key's text. `state` is the app's last answer, or null when it didn't answer. `local` holds
-   * what a press brought back for a moment: `marked` ({at, clip}) `clipped`, `check` ({path, ms}, or "busy"),
-   * and `seen`, when the newest waiting Claude session you already know about began to wait.
+   * A key's icon and the words under it, or `lines` for the one key that is all numbers. `state` is
+   * the app's last answer, or null when it didn't answer. `local` holds what a press brought back
+   * for a moment: `clipped`, `check` ({path, ms}, or "busy"), and `seen`, when the newest waiting
+   * Claude session you already know about began to wait.
    */
   function face(kind, state, local = {}) {
-    const f = (label, value, sub = "", invert = false) => ({ label, value, sub, invert });
     switch (kind) {
       case "claude": {
         const c = state?.claude;
-        if (!c) return f("Claude", DASH);
-        if (c.waiting) return f("Claude", String(c.waiting), "waiting", c.since > local.seen);
-        return c.working ? f("Claude", String(c.working), "working") : f("Claude", "0", "idle");
+        if (!c) return none("chat");
+        if (c.waiting) return key("chat", `${c.waiting} waiting`, { alert: c.since > local.seen });
+        return c.working ? key("chat", `${c.working} working`) : key("chat", "Idle", { off: true });
       }
       // The mini screen shows the numbers. These keys only bring up its pages, and speak up when
       // something is wrong, so nothing is on both screens.
       case "ping": {
         const p = state?.ping;
-        if (!p) return f("Show", DASH);
-        if (!p.alert) return f("Show", "Network");
-        return f("Network", !p.online ? "Off" : p.ms == null ? "Lost" : "Spike", "", true);
+        if (!p) return none("wifi");
+        if (!p.alert) return key("wifi", "Network");
+        return key("wifi", !p.online ? "Offline" : p.ms == null ? "Lost" : "Spike", { alert: true });
       }
       case "hw": {
         const h = state?.hw;
-        if (!h) return f("Show", DASH);
-        return h.hot ? f("GPU", "Hot", "", true) : f("Show", "Hardware");
+        if (!h) return none("chip");
+        return h.hot ? key("chip", "GPU hot", { alert: true }) : key("chip", "Hardware");
       }
       case "panel": {
         const p = state?.panel;
-        if (!p) return f("Screen", DASH);
-        return p.held ? f("Screen", "Held", "hold for auto") : f("Screen", "Auto", "tap for next");
+        if (!p) return none("cycle");
+        return p.held ? key("pin", "Held") : key("cycle", "Auto");
       }
       case "route": {
-        if (local.check === "busy") return f("Route", "…", "checking");
-        if (local.check) return f("Now", n(local.check.ms), `ms ${local.check.path}`);
+        if (local.check === "busy") return key("route", "Checking");
+        if (local.check) return key("route", `${n(local.check.ms)} ms`);
         const r = state?.route;
-        if (!r) return f("Route", DASH);
-        if (!r.enough) return f("Route", DASH, "needs matches");
-        return r.tie ? f("Route", "Tie", "stay direct") : f("Best", r.best === "relay" ? "Relay" : "Direct", "from matches");
+        if (!r?.enough) return none("route");
+        return key("route", r.tie ? "Route tie" : r.best === "relay" ? "Relay" : "Direct");
       }
-      case "mark":
-        return local.marked ? f("Marked", clock(local.marked.at), local.marked.clip ? "with clip" : "saved", true) : f("Lag", "Mark", "last 2 min");
       case "mic": {
         const m = state?.mic;
-        if (!m) return f("Mic", DASH);
-        return m.muted ? f("Mic", "Muted", "", true) : f("Mic", "On");
+        if (!m) return none("mic");
+        return m.muted ? key("micOff", "Muted", { alert: true }) : key("mic", "Live");
       }
       case "work": {
         const d = state?.desktop;
-        return d ? f("Desktop", d.name, d.code ? "tap to leave" : "tap for Code") : f("Desktop", DASH);
+        return d ? key(d.code ? "code" : "desktops", d.name) : none("desktops");
       }
       case "clip": {
         const c = state?.clip;
-        if (!c) return f("Clip", DASH);
-        if (local.clipped) return f("Clip", "Saved", "", true);
-        return c.on ? f("Clip", "Save", "hold to stop") : f("Clip", "Off", "tap to start");
+        if (!c) return none("film");
+        if (local.clipped) return key("check", "Saved", { alert: true });
+        return c.on ? key("record", "Save clip") : key("film", "Clips off", { off: true });
       }
       case "match": {
         const m = state?.match;
-        if (!m) return f("Match", DASH, state ? "no game" : "");
+        if (!m) return key("trophy", state ? "No match" : DASH, { off: true });
         const s = Math.floor(m.seconds);
         const time = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
         // The first minute has too few minions for a rate to mean anything.
-        return f(time, `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`);
+        return { lines: [time, `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`], alert: false };
       }
       case "globe": {
         const g = state?.globe;
-        return g ? f("Globe", g.on ? "On" : "Off", "wallpaper") : f("Globe", DASH);
+        return g ? key("globe", g.on ? "Globe on" : "Globe off", { off: !g.on }) : none("globe");
       }
+      case "split":
+        return key("split", "Split");
+      case "main":
+        return key("main", "Focus");
+      case "grid":
+        return key("grid", "Grid");
+      case "undo":
+        return key("undo", "Put back");
       default:
-        return f("", DASH);
+        return key("", DASH, { off: true });
     }
   }
 
+  const PRESS = {
+    claude: "/claude", ping: "/panel/net", hw: "/panel/sys", panel: "/panel/next", route: "/check", mic: "/mic", work: "/work", clip: "/clip",
+    match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo",
+  };
+  const HOLD = { panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
+
   /** The request a press makes, or null. */
   function action(kind, heldMs) {
-    const held = heldMs >= HOLD_MS;
-    switch (kind) {
-      case "claude":
-        return "/claude";
-      case "ping":
-        return "/panel/net";
-      case "hw":
-        return "/panel/sys";
-      case "panel":
-        return held ? "/panel/auto" : "/panel/next";
-      case "route":
-        return held ? "/open" : "/check";
-      case "mark":
-        return held ? "/marks" : "/mark";
-      case "mic":
-        return "/mic";
-      case "work":
-        return "/work";
-      case "clip":
-        return held ? "/clip/stop" : "/clip";
-      case "match":
-        return "/open";
-      case "globe":
-        return "/globe";
-      default:
-        return null;
-    }
+    return (heldMs >= HOLD_MS && HOLD[kind]) || PRESS[kind] || null;
   }
 
   globalThis.Keys = { face, action };

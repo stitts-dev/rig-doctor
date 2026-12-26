@@ -89,7 +89,7 @@ pub fn is_running(run: &str, names: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub use win::{clip, desktops, follow_games, mic_muted, replay_on, save_if_on, stop_replay, toggle_mic, toggle_work};
+pub use win::{clip, desktops, follow_games, mic_muted, replay_on, stop_replay, toggle_mic, toggle_work};
 
 #[cfg(windows)]
 mod win {
@@ -268,11 +268,6 @@ mod win {
         if replay_on() == Some(true) { set_replay(false) } else { Ok(()) }
     }
 
-    /// Saves a clip only when Instant Replay is already recording. Returns whether it was.
-    pub fn save_if_on() -> bool {
-        replay_on() == Some(true) && shortcut("DVR").map(|keys| press(&keys)).is_ok()
-    }
-
     /// Starts Instant Replay when a game opens and stops it when the game closes, for as long as the
     /// app is open.
     pub fn follow_games() {
@@ -389,10 +384,6 @@ pub fn replay_on() -> Option<bool> {
 #[cfg(not(windows))]
 pub fn clip() -> Result<bool, String> {
     Err("Only on Windows.".into())
-}
-#[cfg(not(windows))]
-pub fn save_if_on() -> bool {
-    false
 }
 #[cfg(not(windows))]
 pub fn follow_games() {}

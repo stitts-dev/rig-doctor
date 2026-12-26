@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
+pub mod arrange;
 pub mod billing;
 pub mod deaths;
 pub mod deck;

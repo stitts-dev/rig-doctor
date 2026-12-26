@@ -104,23 +104,6 @@
       ]
     },
     {
-      "UUID": "com.rigdoctor.deck.mark",
-      "Icon": "icons/plugin.png",
-      "Name": "Lag marker",
-      "Tooltip": "Press to save the last 2 minutes, hold to open the folder.",
-      "States": [
-        {
-          "Image": "icons/plugin.png"
-        }
-      ],
-      "Settings": {},
-      "UserTitleEnabled": false,
-      "SupportedInMultiActions": false,
-      "Controllers": [
-        "Keypad"
-      ]
-    },
-    {
       "UUID": "com.rigdoctor.deck.mic",
       "Icon": "icons/plugin.png",
       "Name": "Mic mute",
@@ -193,6 +176,74 @@
       "Icon": "icons/plugin.png",
       "Name": "Globe wallpaper",
       "Tooltip": "Turns the live globe wallpaper on or off.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.split",
+      "Icon": "icons/plugin.png",
+      "Name": "Split windows",
+      "Tooltip": "Puts the last two windows side by side.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.main",
+      "Icon": "icons/plugin.png",
+      "Name": "Focus window",
+      "Tooltip": "Makes the last window large, with up to three more stacked beside it.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.grid",
+      "Icon": "icons/plugin.png",
+      "Name": "Window grid",
+      "Tooltip": "Arranges every window in even rows.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
+      "UUID": "com.rigdoctor.deck.undo",
+      "Icon": "icons/plugin.png",
+      "Name": "Put windows back",
+      "Tooltip": "Undoes the last arrangement.",
       "States": [
         {
           "Image": "icons/plugin.png"

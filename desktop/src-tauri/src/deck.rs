@@ -15,14 +15,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 const SETTINGS: &str = "deck.json";
-const MARKS: &str = "lag-marks.jsonl";
 /// A request has this long to arrive whole, and a reply this long to be taken.
 const PATIENCE: Duration = Duration::from_secs(2);
 const HEADER_MAX: usize = 8 * 1024;
@@ -142,28 +141,6 @@ fn watch_match(slot: Arc<Mutex<Option<Value>>>) {
     }
 }
 
-/// Saves what the line and the PC were doing, so a lag spike can be looked at after the match.
-pub fn mark(dir: &Path, snap: &Snapshot, at_ms: u64, clip: bool) -> Result<(), String> {
-    if !fresh(snap) || snap.line.history.is_empty() {
-        return Err("Nothing is being measured right now.".into());
-    }
-    let row = json!({
-        "at": at_ms,
-        "game": snap.game,
-        // Whether NVIDIA was asked to save a clip of the same moment.
-        "clip": clip,
-        "history": snap.line.history,
-        "avg_ms": snap.line.avg_ms,
-        "jitter_ms": snap.line.jitter_ms,
-        "loss_pct": snap.line.loss_pct,
-        "ingame": snap.ingame,
-        "gpu": snap.gpu,
-        "cpu_pct": snap.cpu_pct,
-    });
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(MARKS)).map_err(|e| e.to_string())?;
-    file.write_all(format!("{row}\n").as_bytes()).map_err(|e| e.to_string())
-}
-
 // ---------- the listener ----------
 
 /// Reads a request's head: its method, path and token. None when it is late, too big or not HTTP.
@@ -272,16 +249,6 @@ impl App {
         Ok(json!({ "ok": true, "path": path, "ms": r.score.median }))
     }
 
-    fn mark(&self) -> Result<Value, String> {
-        let mut snap = crate::panel::read(&self.app.state::<Arc<Panel>>())?;
-        if snap.mode == "game" && snap.league {
-            snap.ingame = crate::matches::live(&self.dir).and_then(|m| crate::panel::ingame_of(&m.samples));
-        }
-        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as u64;
-        let clip = crate::desk::save_if_on();
-        mark(&self.dir, &snap, at, clip)?;
-        Ok(json!({ "ok": true, "at": at, "clip": clip }))
-    }
 }
 
 /// Claude's desktop app is a packaged app, so it is opened by its package's id.
@@ -316,7 +283,6 @@ impl Host for App {
     }
 
     fn act(&self, path: &str) -> Option<Result<Value, String>> {
-        use tauri_plugin_opener::OpenerExt;
         Some(match path {
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
             "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
@@ -328,8 +294,10 @@ impl Host for App {
             "/panel/auto" => self.hold(|_| Ok(None)),
             "/claude" => open_claude(),
             "/open" => crate::wallpaper::wallpaper_open_app(self.app.clone()).map(|_| json!({ "ok": true })),
-            "/marks" => self.app.opener().open_path(self.dir.to_string_lossy(), None::<&str>).map(|_| json!({ "ok": true })).map_err(|e| e.to_string()),
-            "/mark" => self.mark(),
+            "/arrange/split" => crate::arrange::arrange(crate::arrange::Layout::Split).map(|n| json!({ "ok": true, "windows": n })),
+            "/arrange/main" => crate::arrange::arrange(crate::arrange::Layout::Main).map(|n| json!({ "ok": true, "windows": n })),
+            "/arrange/grid" => crate::arrange::arrange(crate::arrange::Layout::Grid).map(|n| json!({ "ok": true, "windows": n })),
+            "/arrange/undo" => crate::arrange::undo().map(|n| json!({ "ok": true, "windows": n })),
             "/check" => self.check(),
             "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
             "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
@@ -380,7 +348,7 @@ mod tests {
         fn act(&self, path: &str) -> Option<Result<Value, String>> {
             self.0.lock().unwrap().push(path.into());
             match path {
-                "/mark" => Some(Ok(json!({ "ok": true }))),
+                "/works" => Some(Ok(json!({ "ok": true }))),
                 "/fails" => Some(Err("no".into())),
                 _ => None,
             }
@@ -423,10 +391,10 @@ mod tests {
     fn request_without_token_does_nothing() {
         let (port, fake) = up();
         for extra in ["", "X-Rig-Doctor-Token: wrong\r\n"] {
-            assert!(ask(port, &format!("POST /mark HTTP/1.1\r\n{extra}\r\n")).starts_with("HTTP/1.1 403"));
+            assert!(ask(port, &format!("POST /works HTTP/1.1\r\n{extra}\r\n")).starts_with("HTTP/1.1 403"));
             assert!(ask(port, &format!("GET /state HTTP/1.1\r\n{extra}\r\n")).starts_with("HTTP/1.1 403"));
         }
-        assert!(ask(port, "OPTIONS /mark HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 204"));
+        assert!(ask(port, "OPTIONS /works HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 204"));
         assert!(fake.0.lock().unwrap().is_empty());
     }
 
@@ -447,7 +415,7 @@ mod tests {
         assert!(req("POST", "/fails").starts_with("HTTP/1.1 500"));
         fake.0.lock().unwrap().clear();
         // Reading a page never does something.
-        assert!(req("GET", "/mark").starts_with("HTTP/1.1 404"));
+        assert!(req("GET", "/works").starts_with("HTTP/1.1 404"));
         assert!(fake.0.lock().unwrap().is_empty());
     }
 
@@ -515,36 +483,5 @@ mod tests {
     #[test]
     fn state_holds_no_address() {
         assert!(!state(&snap()).to_string().contains("192.0.2.1"));
-    }
-
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rig-doctor-deck-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn mark_appends_one_line_each_without_the_address() {
-        let dir = temp("mark");
-        mark(&dir, &snap(), 1, true).unwrap();
-        mark(&dir, &snap(), 2, false).unwrap();
-        let text = std::fs::read_to_string(dir.join(MARKS)).unwrap();
-        let rows: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(rows.iter().map(|r| r["at"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!((&rows[0]["clip"], &rows[1]["clip"]), (&json!(true), &json!(false)));
-        for key in ["game", "history", "jitter_ms", "loss_pct", "ingame", "gpu", "cpu_pct"] {
-            assert!(rows[0].get(key).is_some(), "{key}");
-        }
-        assert!(!text.contains("192.0.2.1"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn mark_refuses_stale_numbers() {
-        let dir = temp("stale");
-        assert!(mark(&dir, &Snapshot { age_ms: 6000, ..snap() }, 1, false).is_err());
-        assert!(!dir.join(MARKS).exists());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -5,7 +5,6 @@
   const SIZE = 144;
   const POLL_MS = 1000;
   const CHECK_SHOWN_MS = 10_000;
-  const MARK_SHOWN_MS = 5000;
   const CLIP_SHOWN_MS = 3000;
   const { port, token } = window.RIG_DOCTOR ?? {};
 
@@ -46,17 +45,33 @@
     g.fillText(text, SIZE / 2, y);
   }
 
-  function draw({ label, value, sub, invert }) {
-    g.fillStyle = invert ? "#fff" : "#000";
+  /** Everything sits in the upper part: the key's frame hides the lowest quarter from the player. */
+  function draw({ icon, text, lines, alert, off }) {
+    g.fillStyle = alert ? "#fff" : "#000";
     g.fillRect(0, 0, SIZE, SIZE);
     g.textAlign = "center";
     g.textBaseline = "middle";
-    const ink = invert ? "#000" : "#fff";
-    const quiet = invert ? "#000" : "#7a7a7a";
-    // The key's frame hides the lowest quarter of its screen from where the player sits.
-    line(label, 17, 21, 600, quiet);
-    line(value, 57, 50, 700, ink);
-    line(sub, 95, 20, 600, quiet);
+    const ink = alert ? "#000" : "#fff";
+    const quiet = "#7a7a7a";
+    if (lines) {
+      line(lines[0], 17, 21, 600, quiet);
+      line(lines[1], 54, 44, 700, ink);
+      line(lines[2], 92, 21, 600, quiet);
+      return canvas.toDataURL("image/png");
+    }
+    const art = Icons[icon];
+    if (art) {
+      g.save();
+      g.translate(SIZE / 2 - 32, 8);
+      g.scale(64 / 24, 64 / 24);
+      g.strokeStyle = g.fillStyle = off ? quiet : ink;
+      g.lineWidth = 1.9;
+      g.lineCap = g.lineJoin = "round";
+      if (art.line) g.stroke(new Path2D(art.line));
+      if (art.fill) g.fill(new Path2D(art.fill));
+      g.restore();
+    }
+    line(text, 93, 25, 600, off ? quiet : ink);
     return canvas.toDataURL("image/png");
   }
 
@@ -111,7 +126,6 @@
     try {
       const r = await ask(path, "POST", path === "/check" ? 60_000 : path === "/work" ? 15_000 : 5000);
       if (path === "/check") showFor("check", { path: r.path, ms: r.ms }, CHECK_SHOWN_MS);
-      if (path === "/mark") showFor("marked", { at: r.at, clip: r.clip }, MARK_SHOWN_MS);
       if (path === "/clip" && r.saved) showFor("clipped", Date.now(), CLIP_SHOWN_MS);
       void poll();
     } catch {

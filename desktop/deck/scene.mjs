@@ -3,22 +3,18 @@
 
 export const SCENE = "R1GD0C70-DECK-M180-0001-R1GD0CT0RDCK.sdProfile";
 
-/** Where each app is started from: the first Start menu shortcut that exists, or a file. */
-export const APPS = [
-  { at: "2,1", name: "Discord", icon: "discord", links: ["Discord Inc/Discord.lnk", "Discord.lnk"] },
-  { at: "3,1", name: "Chrome", icon: "chrome", links: ["Google Chrome.lnk"] },
-  { at: "4,1", name: "Warp", icon: "warp", links: ["Warp.lnk"] },
-];
-
 const LIVE = [
   ["0,2", "claude", "Claude"],
   ["1,2", "ping", "Ping"],
   ["2,2", "hw", "GPU / CPU"],
   ["3,2", "panel", "Mini screen"],
   ["4,2", "route", "Best route"],
-  ["4,0", "mark", "Lag marker"],
   ["0,1", "mic", "Mic mute"],
   ["1,1", "work", "Work desktop"],
+  ["2,1", "split", "Split windows"],
+  ["3,1", "main", "Focus window"],
+  ["4,1", "grid", "Window grid"],
+  ["4,0", "undo", "Put windows back"],
   ["0,0", "clip", "Clip"],
   ["1,0", "match", "Match"],
   ["2,0", "globe", "Globe wallpaper"],
@@ -38,15 +34,14 @@ const NO_KEY = {
   RKeyCmd: false, RKeyCtrl: false, RKeyOption: false, RKeyShift: false, VKeyCode: -1,
 };
 
-/** The scene's manifest. `paths` maps an app's name to the file that starts it. */
-export function buildScene(paths) {
+/** The scene's manifest. */
+export function buildScene() {
   const Actions = {};
   const put = (at, Name, UUID, Settings, icon) => {
     const id = String(Object.keys(Actions).length + 1).padStart(12, "0");
     Actions[at] = { ActionID: `r1gd0c70-deck-m180-0001-${id}`, Controller: "Keypad", Name, Settings, State: 0, States: [icon ? { Image: `${icon}.png` } : {}], UUID };
   };
   for (const [at, kind, name] of LIVE) put(at, name, `com.rigdoctor.deck.${kind}`, {});
-  for (const { at, name, icon } of APPS) if (paths[name]) put(at, "Open", "com.hotspot.streamdock.system.open", { path: paths[name] }, icon);
   for (const [at, icon, key] of PRESSES) {
     put(at, "Hotkey", "com.hotspot.streamdock.system.hotkey", { Coalesce: true, Hotkeys: [{ ...NO_KEY, ...key }, { ...NO_KEY }, { ...NO_KEY }], hotkeyRadioButtonIndex: 0 }, icon);
   }
