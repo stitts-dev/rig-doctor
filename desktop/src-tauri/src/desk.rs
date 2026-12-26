@@ -435,10 +435,11 @@ mod tests {
         assert!(!is_running(r"C:\Apps\Warp\warp.exe", &names));
     }
 
+    /// Needs a signed-in desktop, so it is not one of the `live_os` tests CI runs.
     #[test]
     #[ignore]
     #[cfg(windows)]
-    fn live_os_reads_desktops_and_mics() {
+    fn this_pc_reads_desktops_and_mics() {
         let d = desktops().expect("desktops");
         println!("{} of {}, mics muted: {:?}, replay on: {:?}, game: {:?}", d.name(), d.all.len(), mic_muted(), replay_on(), crate::panel::running_game());
         assert!(d.current < d.all.len());

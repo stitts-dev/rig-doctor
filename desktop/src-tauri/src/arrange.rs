@@ -263,10 +263,11 @@ mod tests {
         assert!(places(Layout::Grid, 0, SCREEN, 8).is_empty());
     }
 
+    /// Needs a signed-in desktop, so it is not one of the `live_os` tests CI runs.
     #[test]
     #[ignore]
     #[cfg(windows)]
-    fn live_os_finds_windows_to_arrange() {
+    fn this_pc_finds_windows_to_arrange() {
         println!("{:?}", win::count_for_test());
     }
 }
