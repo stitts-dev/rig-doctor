@@ -85,8 +85,8 @@ b { font-weight: 700; }
 #mapMarks { position: absolute; inset: 0; }
 #mapNote { position: absolute; inset: 45% 0 auto; text-align: center; }
 .mark { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; }
-/* Ways out stand out most, by name. Goals are small, so they don't cover the way there. */
-.goal { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--ink); background: #000; color: var(--ink); font-size: 12px; font-weight: 700; z-index: 1; }
+/* Ways out stand out most, by name. Goals are small, and lie on top where the two meet. */
+.goal { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--ink); background: #000; color: var(--ink); font-size: 12px; font-weight: 700; box-shadow: 0 0 0 2px #000; z-index: 3; }
 .exit { width: 11px; height: 11px; background: var(--ink); box-shadow: 0 0 0 2px #000; z-index: 2; }
 .exit span { position: absolute; font-size: 13px; font-weight: 700; line-height: 18px; white-space: nowrap; background: var(--ink); color: #000; padding: 0 6px; box-shadow: 0 0 0 2px #000; }
 #mapSide { flex: 1; min-width: 0; padding: 16px 12px 10px; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #000; }
@@ -97,7 +97,7 @@ b { font-weight: 700; }
 #mapGoals li { display: flex; gap: 7px; margin-bottom: 8px; font-size: 14px; line-height: 1.25; }
 #mapGoals li b { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--ink); font-size: 12px; display: grid; place-items: center; }
 #mapGoals li.at span { font-weight: 700; }
-.goal.at { z-index: 3; width: 28px; height: 28px; font-size: 17px; background: var(--ink); color: #000; }
+.goal.at { z-index: 4; width: 28px; height: 28px; font-size: 17px; background: var(--ink); color: #000; }
 #mapGoals li b.none { border-color: var(--ink-4); color: var(--ink-3); }
 #mapGoals li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 #mapSide small { font-size: 10px; color: var(--ink-3); }

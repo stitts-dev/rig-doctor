@@ -762,12 +762,14 @@ impl Watch {
     }
 
     /// Puts new readings in, keeping what the keys picked. A new raid moves the map page to its map.
-    fn put(&self, raid: Option<Raid>, last: Option<Last>, needs: Option<Needs>) {
-        let Ok(mut now) = self.0.lock() else { return };
+    /// Answers whether a raid just ended.
+    fn put(&self, raid: Option<Raid>, last: Option<Last>, needs: Option<Needs>) -> bool {
+        let Ok(mut now) = self.0.lock() else { return false };
         let (mut view, before) = now.take().map_or_else(Default::default, |t| (t.view, t.raid));
+        let ended = raid.is_none() && before.is_some();
         if let Some(r) = raid.as_ref().filter(|r| before.as_ref().is_none_or(|b| b.map != r.map)) {
             view = View { map: Some(r.map.clone()), quest: view.quest, ..View::default() };
-        } else if raid.is_none() && before.is_some() {
+        } else if ended {
             // Back in the menus, the raid's map is no longer the one to look at.
             view = View { quest: view.quest, ..View::default() };
         }
@@ -776,6 +778,7 @@ impl Watch {
             view.quest = view.quest.filter(|q| n.quests.iter().any(|a| a.name == *q));
         }
         *now = Some(Tarkov { raid, last, needs, view });
+        ended
     }
 }
 
@@ -820,6 +823,13 @@ pub async fn tarkov_picture(app: AppHandle, name: String) -> Result<tauri::ipc::
     Ok(tauri::ipc::Response::new(body))
 }
 
+/// Stops holding one of Tarkov's pages. Another page someone holds stays.
+fn let_go(panel: &Panel) {
+    if let Ok(mut hold) = panel.hold.lock() {
+        *hold = hold.filter(|p| !p.tarkov());
+    }
+}
+
 /// Follows the game for as long as the app runs.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
@@ -832,9 +842,7 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
             let was = watch.0.lock().ok().and_then(|mut w| w.take());
             if was.is_some() {
                 // Its pages are gone, so a deck key can't go on holding one.
-                if let Ok(mut hold) = panel.hold.lock() {
-                    *hold = hold.filter(|p| !p.tarkov());
-                }
+                let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
             }
@@ -845,7 +853,10 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
         let mode = mode_path(&log.mode);
         let show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
-            watch.put(log.raid.clone(), log.last.clone(), book.map(|b| needs(b, changes)));
+            if watch.put(log.raid.clone(), log.last.clone(), book.map(|b| needs(b, changes))) {
+                // Dead or out: the page held for the raid goes, and the menu pages take turns.
+                let_go(panel);
+            }
         };
         show(books.get(mode));
         // Before a character is picked there is no telling whose quests to show.
@@ -1034,10 +1045,21 @@ mod tests {
         w.press(Key::OtherMap, Page::Map).unwrap();
         w.put(Some(raid), None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
         assert_eq!((view().map.as_deref(), view().quest), (Some("Interchange"), None), "the pick stays, the finished quest goes");
-        w.put(None, None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
+        let out = || w.put(None, None, Some(needs(&a_book(), &changes(&[("q3", Quest::Started)]))));
+        assert_eq!((out(), out()), (true, false), "it ends once");
         assert_eq!(view().map, None, "out of the raid, its map goes");
         w.press(Key::Map, Page::Net).unwrap();
         assert_eq!(view().map.as_deref(), Some("Woods"), "the map with quests again");
+    }
+
+    #[test]
+    fn a_raid_ending_lets_go_of_its_page() {
+        let panel = Panel::default();
+        for (held, left) in [(Page::Map, None), (Page::Quests, None), (Page::Net, Some(Page::Net))] {
+            *panel.hold.lock().unwrap() = Some(held);
+            let_go(&panel);
+            assert_eq!(*panel.hold.lock().unwrap(), left);
+        }
     }
 
     #[test]
