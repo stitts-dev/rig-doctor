@@ -41,11 +41,12 @@ A hold is 600 ms or longer. **[call]** No key repeats what the mini screen shows
 | Clip | "Off", "Save", then "Saved" | Starts NVIDIA Instant Replay when it is off, else saves a clip | Stops Instant Replay |
 | Match | Game time, K/D/A, CS per minute, from League's Live Client Data API | Opens Rig Doctor | - |
 | Globe wallpaper | "On" or "Off" | Turns it on or off | - |
-| Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes | Opens the folder of marks |
+| Lag marker | "Mark lag", then "Marked h:mm" for 5 s | Saves the last 2 minutes of ping, and a clip when Instant Replay is on | Opens the folder of marks |
 
 - Spike **[call]**: last reply is 30 ms or more above the one-minute average.
 - **Change from the conversation:** a full direct-vs-relay test has to switch the tunnel, which raises the Windows admin prompt. So Best route never runs one. It shows the verdict from matches already logged, and a press only pings the current path.
 - A held page still gives way to the panel's own problem pages (offline, GPU hot). A hold is not kept across an app restart.
+- Instant Replay starts when a game opens and stops when it closes (`auto_clip` in `deck.json`). Stopping it by hand mid-game stays stopped until the next game.
 - A lag mark is one JSON line in `lag-marks.jsonl` in the app's data folder: time, game, ping history, jitter, loss, in-game numbers, GPU, CPU. No addresses.
 
 ## How it connects

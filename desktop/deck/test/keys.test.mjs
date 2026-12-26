@@ -42,7 +42,9 @@ test("faces", () => {
   assert.equal(face("route", { route: { best: "direct", enough: true, tie: true } }).value, "Tie");
   assert.equal(face("route", { route: { best: "direct", enough: false, tie: false } }).sub, "needs matches");
   assert.equal(face("route", state, { check: { path: "relay", ms: 31 } }).sub, "ms relay");
-  assert.equal(face("mark", state, { marked: new Date(2026, 11, 25, 17, 34).getTime() }).value, "5:34");
+  const at = new Date(2026, 11, 25, 17, 34).getTime();
+  assert.deepEqual(face("mark", state, { marked: { at, clip: true } }), { label: "Marked", value: "5:34", sub: "with clip", invert: true });
+  assert.equal(face("mark", state, { marked: { at, clip: false } }).sub, "saved");
 });
 
 test("mic and desktop", () => {

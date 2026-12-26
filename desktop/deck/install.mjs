@@ -27,13 +27,13 @@ function check({ dockDir, running }) {
   if (!fs.existsSync(path.join(dockDir, "profiles"))) throw new Error(`No VSD Craft scenes in ${dockDir}. Open VSD Craft once, then quit it.`);
 }
 
-/** The settings already in use, so running this again doesn't change the token or the work apps. */
+/** The settings already in use, so running this again doesn't change the token or your choices. */
 function settings(file, work) {
   try {
     const s = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (s.port && s.token?.length >= 32) return { ...s, work: s.work ?? work };
+    if (s.port && s.token?.length >= 32) return { ...s, work: s.work ?? work, auto_clip: s.auto_clip ?? true };
   } catch {}
-  return { port: PORT, token: randomBytes(32).toString("hex"), work };
+  return { port: PORT, token: randomBytes(32).toString("hex"), work, auto_clip: true };
 }
 
 export function install({ dockDir, appDir, paths, work = [], running, dryRun, now = new Date() }) {

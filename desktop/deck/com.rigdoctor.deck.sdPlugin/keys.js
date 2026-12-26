@@ -13,7 +13,7 @@
 
   /**
    * A key's text. `state` is the app's last answer, or null when it didn't answer. `local` holds
-   * what a press brought back for a moment: `marked` (a time) `clipped`, `check` ({path, ms}, or "busy"),
+   * what a press brought back for a moment: `marked` ({at, clip}) `clipped`, `check` ({path, ms}, or "busy"),
    * and `seen`, when the newest waiting Claude session you already know about began to wait.
    */
   function face(kind, state, local = {}) {
@@ -52,7 +52,7 @@
         return r.tie ? f("Route", "Tie", "stay direct") : f("Best", r.best === "relay" ? "Relay" : "Direct", "from matches");
       }
       case "mark":
-        return local.marked ? f("Marked", clock(local.marked), "saved", true) : f("Lag", "Mark", "last 2 min");
+        return local.marked ? f("Marked", clock(local.marked.at), local.marked.clip ? "with clip" : "saved", true) : f("Lag", "Mark", "last 2 min");
       case "mic": {
         const m = state?.mic;
         if (!m) return f("Mic", DASH);

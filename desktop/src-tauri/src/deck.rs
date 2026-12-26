@@ -44,6 +44,9 @@ struct Settings {
     /// What the coding desktop starts with.
     #[serde(default)]
     work: Vec<crate::desk::Program>,
+    /// Whether Instant Replay runs while a game does.
+    #[serde(default)]
+    auto_clip: bool,
 }
 
 /// What the listener answers with. The app is one; the tests use another.
@@ -140,13 +143,15 @@ fn watch_match(slot: Arc<Mutex<Option<Value>>>) {
 }
 
 /// Saves what the line and the PC were doing, so a lag spike can be looked at after the match.
-pub fn mark(dir: &Path, snap: &Snapshot, at_ms: u64) -> Result<(), String> {
+pub fn mark(dir: &Path, snap: &Snapshot, at_ms: u64, clip: bool) -> Result<(), String> {
     if !fresh(snap) || snap.line.history.is_empty() {
         return Err("Nothing is being measured right now.".into());
     }
     let row = json!({
         "at": at_ms,
         "game": snap.game,
+        // Whether NVIDIA was asked to save a clip of the same moment.
+        "clip": clip,
         "history": snap.line.history,
         "avg_ms": snap.line.avg_ms,
         "jitter_ms": snap.line.jitter_ms,
@@ -273,8 +278,9 @@ impl App {
             snap.ingame = crate::matches::live(&self.dir).and_then(|m| crate::panel::ingame_of(&m.samples));
         }
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as u64;
-        mark(&self.dir, &snap, at)?;
-        Ok(json!({ "ok": true, "at": at }))
+        let clip = crate::desk::save_if_on();
+        mark(&self.dir, &snap, at, clip)?;
+        Ok(json!({ "ok": true, "at": at, "clip": clip }))
     }
 }
 
@@ -353,6 +359,9 @@ pub fn start(app: &AppHandle) {
     let game = Arc::new(Mutex::new(None));
     let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
     std::thread::spawn(move || watch_match(game));
+    if set.auto_clip {
+        std::thread::spawn(crate::desk::follow_games);
+    }
     std::thread::spawn(move || serve(listener, set.token, host));
 }
 
@@ -518,11 +527,12 @@ mod tests {
     #[test]
     fn mark_appends_one_line_each_without_the_address() {
         let dir = temp("mark");
-        mark(&dir, &snap(), 1).unwrap();
-        mark(&dir, &snap(), 2).unwrap();
+        mark(&dir, &snap(), 1, true).unwrap();
+        mark(&dir, &snap(), 2, false).unwrap();
         let text = std::fs::read_to_string(dir.join(MARKS)).unwrap();
         let rows: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(rows.iter().map(|r| r["at"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!((&rows[0]["clip"], &rows[1]["clip"]), (&json!(true), &json!(false)));
         for key in ["game", "history", "jitter_ms", "loss_pct", "ingame", "gpu", "cpu_pct"] {
             assert!(rows[0].get(key).is_some(), "{key}");
         }
@@ -533,7 +543,7 @@ mod tests {
     #[test]
     fn mark_refuses_stale_numbers() {
         let dir = temp("stale");
-        assert!(mark(&dir, &Snapshot { age_ms: 6000, ..snap() }, 1).is_err());
+        assert!(mark(&dir, &Snapshot { age_ms: 6000, ..snap() }, 1, false).is_err());
         assert!(!dir.join(MARKS).exists());
         std::fs::remove_dir_all(dir).unwrap();
     }

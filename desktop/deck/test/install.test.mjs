@@ -98,9 +98,14 @@ test("work apps are written once and then left to the user", (t) => {
   const { o } = setup(t);
   const file = path.join(o.appDir, "deck.json");
   install({ ...o, work: [{ run: "C:/a.exe", args: [] }] });
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).work[0].run, "C:/a.exe");
+  const first = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(first.work[0].run, "C:/a.exe");
+  assert.equal(first.auto_clip, true);
+  fs.writeFileSync(file, JSON.stringify({ ...first, auto_clip: false }));
   install({ ...o, work: [{ run: "C:/b.exe", args: [] }], now: new Date(Date.now() + 1000) });
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).work[0].run, "C:/a.exe");
+  const second = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(second.work[0].run, "C:/a.exe");
+  assert.equal(second.auto_clip, false);
 });
 
 test("apps are found by their shortcut", (t) => {

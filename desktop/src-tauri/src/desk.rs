@@ -20,6 +20,28 @@ pub struct Program {
     pub args: Vec<String>,
 }
 
+/// Decides when a game opening or closing turns Instant Replay on or off. Only the change counts, so
+/// stopping it by hand in the middle of a game stays stopped until the next one.
+#[derive(Default)]
+pub struct AutoClip {
+    playing: bool,
+    /// Looks in a row that disagreed with `playing`.
+    changed: u8,
+}
+
+impl AutoClip {
+    /// Takes one look at whether a game is running. Two in a row settle it, so a game that restarts
+    /// itself is still the same game. Returns what to turn Instant Replay to, when it is time.
+    pub fn look(&mut self, game: bool) -> Option<bool> {
+        self.changed = if game == self.playing { 0 } else { self.changed + 1 };
+        if self.changed < 2 {
+            return None;
+        }
+        *self = AutoClip { playing: game, changed: 0 };
+        Some(game)
+    }
+}
+
 type Id = [u8; 16];
 
 /// The desktops in order, each with its name if it was given one, and which is up.
@@ -67,7 +89,7 @@ pub fn is_running(run: &str, names: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub use win::{clip, desktops, mic_muted, replay_on, stop_replay, toggle_mic, toggle_work};
+pub use win::{clip, desktops, follow_games, mic_muted, replay_on, save_if_on, stop_replay, toggle_mic, toggle_work};
 
 #[cfg(windows)]
 mod win {
@@ -246,6 +268,27 @@ mod win {
         if replay_on() == Some(true) { set_replay(false) } else { Ok(()) }
     }
 
+    /// Saves a clip only when Instant Replay is already recording. Returns whether it was.
+    pub fn save_if_on() -> bool {
+        replay_on() == Some(true) && shortcut("DVR").map(|keys| press(&keys)).is_ok()
+    }
+
+    /// Starts Instant Replay when a game opens and stops it when the game closes, for as long as the
+    /// app is open.
+    pub fn follow_games() {
+        let mut auto = AutoClip::default();
+        loop {
+            if let Some(on) = auto.look(crate::panel::running_game().is_some()) {
+                if replay_on().is_some_and(|now| now != on) {
+                    if let Err(e) = set_replay(on) {
+                        eprintln!("deck: {e}");
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+
     // ---------- microphones ----------
 
     /// Runs `f` with every microphone that is plugged in, each with its id.
@@ -348,6 +391,12 @@ pub fn clip() -> Result<bool, String> {
     Err("Only on Windows.".into())
 }
 #[cfg(not(windows))]
+pub fn save_if_on() -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn follow_games() {}
+#[cfg(not(windows))]
 pub fn stop_replay() -> Result<(), String> {
     Err("Only on Windows.".into())
 }
@@ -379,6 +428,16 @@ mod tests {
     }
 
     #[test]
+    fn auto_clip_follows_games_opening_and_closing() {
+        let mut auto = AutoClip::default();
+        let mut look = |games: &[bool]| games.iter().map(|g| auto.look(*g)).collect::<Vec<_>>();
+        assert_eq!(look(&[false, false]), [None, None], "no game at the start changes nothing");
+        assert_eq!(look(&[true, true, true]), [None, Some(true), None], "once when it opens");
+        assert_eq!(look(&[false, true, true]), [None, None, None], "a restart is the same game");
+        assert_eq!(look(&[false, false, false]), [None, Some(false), None], "once when it closes");
+    }
+
+    #[test]
     fn a_running_program_is_known_by_its_file() {
         let names = ["Cursor.exe".to_string()];
         assert!(is_running("C:/Apps/cursor/cursor.exe", &names));
@@ -390,7 +449,7 @@ mod tests {
     #[cfg(windows)]
     fn live_os_reads_desktops_and_mics() {
         let d = desktops().expect("desktops");
-        println!("{} of {}, mics muted: {:?}, replay on: {:?}", d.name(), d.all.len(), mic_muted(), replay_on());
+        println!("{} of {}, mics muted: {:?}, replay on: {:?}, game: {:?}", d.name(), d.all.len(), mic_muted(), replay_on(), crate::panel::running_game());
         assert!(d.current < d.all.len());
     }
 }

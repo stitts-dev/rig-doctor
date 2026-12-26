@@ -111,7 +111,7 @@
     try {
       const r = await ask(path, "POST", path === "/check" ? 60_000 : path === "/work" ? 15_000 : 5000);
       if (path === "/check") showFor("check", { path: r.path, ms: r.ms }, CHECK_SHOWN_MS);
-      if (path === "/mark") showFor("marked", r.at, MARK_SHOWN_MS);
+      if (path === "/mark") showFor("marked", { at: r.at, clip: r.clip }, MARK_SHOWN_MS);
       if (path === "/clip" && r.saved) showFor("clipped", Date.now(), CLIP_SHOWN_MS);
       void poll();
     } catch {
