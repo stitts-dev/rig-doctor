@@ -259,22 +259,25 @@ fn list_key(settings: &str) -> Option<u8> {
     }
 }
 
+/// Whether the game is what is on screen. Anything else there is the player's own business.
+#[cfg(windows)]
+pub fn in_front() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    let mut text = [0u16; 32];
+    // SAFETY: the buffer's own length is passed, and any window handle is allowed.
+    let n = unsafe { GetWindowTextW(GetForegroundWindow(), text.as_mut_ptr(), text.len() as i32) };
+    String::from_utf16_lossy(&text[..n.max(0) as usize]) == "EscapeFromTarkov"
+}
+
 /// Waits for a double press of the list's key with the game in front. Stops when `wanted` says no.
 #[cfg(windows)]
 pub fn wait_for_key(wanted: impl Fn() -> bool) -> bool {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
     /// The longest between the two presses.
     const DOUBLE: Duration = Duration::from_millis(500);
     let settings = std::env::var_os("APPDATA").and_then(|d| std::fs::read_to_string(Path::new(&d).join(r"Battlestate Games\Escape from Tarkov\Settings\Control.ini")).ok());
     let Some(key) = list_key(&settings.unwrap_or_default()) else { return false };
-    let in_front = || {
-        let mut text = [0u16; 32];
-        // SAFETY: the buffer's own length is passed, and any window handle is allowed.
-        let n = unsafe { GetWindowTextW(GetForegroundWindow(), text.as_mut_ptr(), text.len() as i32) };
-        String::from_utf16_lossy(&text[..n.max(0) as usize]) == "EscapeFromTarkov"
-    };
     let (mut was, mut last, mut looked) = (true, None::<Instant>, Instant::now());
     loop {
         // SAFETY: takes a key's number and nothing else.
@@ -296,12 +299,16 @@ pub fn wait_for_key(wanted: impl Fn() -> bool) -> bool {
     }
 }
 
-/// Takes a screenshot and reads the game's list from it. None when the list wasn't up.
+/// Takes a screenshot and reads the game's list from it. None when the list wasn't up. Only ever
+/// with the game in front: a screenshot has the whole screen in it.
 #[cfg(windows)]
 pub fn look() -> Result<Option<Vec<Listed>>, String> {
+    if !in_front() {
+        return Err("Tarkov isn't in front.".into());
+    }
     let file = crate::desk::screenshot()?;
     let list = text_in(&file).map(|t| listed(&t));
-    if !matches!(list, Ok(Some(_))) {
+    if !matches!(list, Ok(Some(_))) && in_front() {
         // The last one without a list is kept in the temporary folder, to see what was on screen.
         let _ = std::fs::copy(&file, std::env::temp_dir().join("rig-doctor-missed").with_extension(file.extension().unwrap_or_default()));
     }
