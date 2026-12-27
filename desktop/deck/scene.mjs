@@ -4,25 +4,28 @@
 export const SCENE = "R1GD0C70-DECK-M180-0001-R1GD0CT0RDCK.sdProfile";
 
 const LIVE = [
-  ["0,2", "power", "Power"],
-  ["1,2", "hw", "GPU / CPU"],
-  ["2,2", "back", "Back"],
-  ["3,2", "panel", "Mini screen"],
-  ["4,2", "route", "Best route"],
-  ["0,1", "overlay", "Overlay"],
-  ["1,1", "work", "Work desktop"],
+  // What the mini screen shows.
+  ["0,2", "match", "Match"],
+  ["1,2", "globe", "Globe wallpaper"],
+  ["2,2", "route", "Best route"],
+  ["3,2", "hw", "GPU / CPU"],
+  ["4,2", "power", "Power"],
+  // Windows and desktops. In Tarkov, the map: Map, Extracts, Zoom, Previous, Next.
+  ["0,1", "work", "Work desktop"],
+  ["1,1", "undo", "Put windows back"],
   ["2,1", "split", "Split windows"],
   ["3,1", "main", "Focus window"],
   ["4,1", "grid", "Window grid"],
-  ["4,0", "undo", "Put windows back"],
-  ["0,0", "clip", "Clip"],
-  ["1,0", "match", "Match"],
-  ["2,0", "globe", "Globe wallpaper"],
+  // Moving between the mini screen's pages, then what goes over or records the game.
+  ["0,0", "back", "Back"],
+  ["1,0", "panel", "Mini screen"],
+  ["2,0", "overlay", "Overlay"],
+  ["3,0", "clip", "Clip"],
 ];
 
 /** Windows virtual key codes. */
 const PRESSES = [
-  ["3,0", "screenshot", { VKeyCode: 83, KeyCmd: true, KeyShift: true }],
+  ["4,0", "screenshot", { VKeyCode: 83, KeyCmd: true, KeyShift: true }],
   // The buttons under the screen: the desktop to the left, all of them (Win+Tab), the one to the right.
   ["5,0", "", { VKeyCode: 37, KeyCmd: true, KeyCtrl: true }],
   ["5,1", "", { VKeyCode: 9, KeyCmd: true }],
