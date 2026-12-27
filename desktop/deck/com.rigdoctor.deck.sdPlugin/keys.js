@@ -145,6 +145,8 @@
         return key("grid", "Grid");
       case "undo":
         return key("undo", "Put back");
+      case "snip":
+        return key("snip", "Snip");
       default:
         return key("", DASH, { off: true });
     }
@@ -163,7 +165,7 @@
 
   const PRESS = {
     power: "/panel/power", hw: "/panel/sys", back: "/panel/previous", panel: "/panel/next", route: "/check", overlay: "/overlay", work: "/work", clip: "/clip",
-    match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo",
+    match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo", snip: "/snip",
   };
   const HOLD = { power: "/visual", panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
 
