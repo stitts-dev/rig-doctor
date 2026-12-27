@@ -368,7 +368,7 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
     text("mapWays", "");
   } else {
     text("mapTitle", !mine ? "Extracts" : `${listed ? "Your" : "Possible"} ${raid.scav ? "Scav " : ""}extracts`);
-    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "Press O twice in the raid to see only yours." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
+    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "To see only yours: O twice, then hold Zoom." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
   }
   // The game's list in its own order, or until it is read, the Scav exits the logs say a PMC was given.
   const rows = view.quests || !mine ? [] : open.filter((e) => e.who !== "transit" && (listed || (e.who === "scav" && !raid.scav)));
