@@ -4,12 +4,12 @@
 export const SCENE = "R1GD0C70-DECK-M180-0001-R1GD0CT0RDCK.sdProfile";
 
 const LIVE = [
-  ["0,2", "claude", "Claude"],
-  ["1,2", "ping", "Ping"],
-  ["2,2", "hw", "GPU / CPU"],
+  ["0,2", "power", "Power"],
+  ["1,2", "hw", "GPU / CPU"],
+  ["2,2", "back", "Back"],
   ["3,2", "panel", "Mini screen"],
   ["4,2", "route", "Best route"],
-  ["0,1", "mic", "Mic mute"],
+  ["0,1", "overlay", "Overlay"],
   ["1,1", "work", "Work desktop"],
   ["2,1", "split", "Split windows"],
   ["3,1", "main", "Focus window"],

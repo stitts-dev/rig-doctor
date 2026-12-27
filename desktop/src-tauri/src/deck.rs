@@ -28,13 +28,10 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const HEADER_MAX: usize = 8 * 1024;
 /// Numbers older than this are not passed on. The panel draws the same line (src/panel.ts).
 const STALE_MS: u64 = 5000;
-/// A reply this far above the last minute's average is a spike.
-const SPIKE_MS: f64 = 30.0;
 const GPU_HOT_C: u32 = 85;
 /// Less than this share of the memory limit left is low. A game loading a map can ask for more.
 const MEMORY_LOW: f64 = 0.1;
-/// Counting Claude sessions reads the process list, and the match race reads the match log.
-const AGENTS_EVERY: Duration = Duration::from_secs(5);
+/// The match race reads the match log.
 const RACE_EVERY: Duration = Duration::from_secs(60);
 /// How often the running League match is read.
 const MATCH_EVERY: Duration = Duration::from_secs(3);
@@ -64,11 +61,6 @@ fn fresh(snap: &Snapshot) -> bool {
     snap.age_ms <= STALE_MS
 }
 
-/// The page after the one asked for last, which can be ahead of what is still on screen.
-fn next_page(hold: Option<Page>, shown: Page, tarkov: bool) -> Page {
-    hold.unwrap_or(shown).next(tarkov)
-}
-
 /// The Hardware key's page: a crash nobody has looked at yet, else the numbers. Pressed again on the
 /// numbers it goes back to the last crash.
 fn hardware_page(hold: Option<Page>, crash: Option<&crate::crash::Crash>) -> Page {
@@ -78,31 +70,10 @@ fn hardware_page(hold: Option<Page>, crash: Option<&crate::crash::Crash>) -> Pag
     }
 }
 
-/// How many Claude sessions wait and work, and when the newest of the waiting ones began to.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Sessions {
-    waiting: usize,
-    working: usize,
-    since: Option<u64>,
-}
-
-fn sessions_of(all: &[crate::home::Agent]) -> Sessions {
-    let waiting = || all.iter().filter(|a| a.state == "waiting");
-    Sessions { waiting: waiting().count(), working: all.iter().filter(|a| a.state == "working").count(), since: waiting().map(|a| a.since).max() }
-}
-
 /// What the keys show.
-pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&MatchRace>) -> Value {
-    let line = &snap.line;
-    let spike = match (line.last_ms, line.avg_ms) {
-        (Some(last), Some(avg)) => last >= avg + SPIKE_MS,
-        _ => false,
-    };
-    // No history yet means nothing was measured, which is not a lost echo.
-    let measured = !line.history.is_empty();
+pub fn state_of(snap: &Snapshot, shown: Page, race: Option<&MatchRace>) -> Value {
     json!({
         "ok": true,
-        "ping": (fresh(snap) && measured).then(|| json!({ "ms": line.last_ms, "online": line.online, "alert": !line.online || line.last_ms.is_none() || spike })),
         "hw": fresh(snap).then(|| json!({
             "gpu_c": snap.gpu.as_ref().map(|g| g.temp_c),
             "cpu_pct": snap.cpu_pct,
@@ -111,7 +82,6 @@ pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&Ma
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
         "panel": fresh(snap).then(|| json!({ "page": shown, "held": snap.hold.is_some(), "scene": snap.scene })),
-        "claude": { "waiting": claude.waiting, "working": claude.working, "since": claude.since },
         // A relay's saved name can be anything, so only which kind of path won is passed on.
         "route": race.map(|r| json!({
             "best": if r.pick.id == "direct" { "direct" } else { "relay" },
@@ -237,7 +207,6 @@ fn cached<T: Clone>(slot: &Cached<T>, every: Duration, make: impl FnOnce() -> T)
 struct App {
     app: AppHandle,
     dir: PathBuf,
-    agents: Cached<Sessions>,
     race: Cached<Option<MatchRace>>,
     checking: AtomicBool,
     work: Vec<crate::desk::Program>,
@@ -309,18 +278,6 @@ impl App {
 
 }
 
-/// Claude's desktop app is a packaged app, so it is opened by its package's id.
-#[cfg(windows)]
-fn open_claude() -> Result<Value, String> {
-    std::process::Command::new("explorer.exe").arg(r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude").spawn().map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true }))
-}
-
-#[cfg(not(windows))]
-fn open_claude() -> Result<Value, String> {
-    Err("Only on Windows.".into())
-}
-
 impl Host for App {
     fn state(&self) -> Result<Value, String> {
         let panel = self.app.state::<Arc<Panel>>();
@@ -328,13 +285,12 @@ impl Host for App {
         let tarkov = self.tarkov();
         snap.scene = crate::panel::scene_of(&snap, tarkov.as_ref().map(|t| t.raid.is_some()));
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
-        let agents = cached(&self.agents, AGENTS_EVERY, || sessions_of(&crate::home::agents(false)))?;
         let race = cached(&self.race, RACE_EVERY, || {
             let relays = crate::relay::list(&self.dir).ok()?;
             Some(crate::route_auto::race(&crate::matches::read_log(&self.dir), &crate::route_auto::candidates(&relays)))
         })?;
-        let mut state = state_of(&snap, shown, agents, race.as_ref());
-        state["mic"] = json!(crate::desk::mic_muted().map(|muted| json!({ "muted": muted })));
+        let mut state = state_of(&snap, shown, race.as_ref());
+        state["overlay"] = json!({ "on": crate::desk::overlay_on() });
         state["desktop"] = json!(crate::desk::desktops().map(|d| json!({ "name": d.name(), "code": d.on_code() })));
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
@@ -351,6 +307,7 @@ impl Host for App {
                 let held = crate::panel::read(p)?.hold;
                 Ok(Some(hardware_page(held, p.crash.lock().map_err(|e| e.to_string())?.as_ref())))
             }),
+            "/panel/power" => self.hold(|_| Ok(Some(Page::Power))),
             "/panel/raid" => self.hold_tarkov(Page::Raid),
             "/panel/quests" => self.hold_tarkov(Page::Quests),
             "/panel/items" => self.items(false),
@@ -365,17 +322,21 @@ impl Host for App {
             "/panel/next" => self.hold(|p| {
                 let held = crate::panel::read(p)?.hold;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(next_page(held, shown, self.tarkov().is_some())))
+                Ok(Some(held.unwrap_or(shown).next(self.tarkov().is_some())))
+            }),
+            "/panel/previous" => self.hold(|p| {
+                let held = crate::panel::read(p)?.hold;
+                let shown = *p.shown.lock().map_err(|e| e.to_string())?;
+                Ok(Some(held.unwrap_or(shown).previous(self.tarkov().is_some())))
             }),
             "/panel/auto" => self.hold(|_| Ok(None)),
-            "/claude" => open_claude(),
             "/open" => crate::wallpaper::wallpaper_open_app(self.app.clone()).map(|_| json!({ "ok": true })),
             "/arrange/split" => crate::arrange::arrange(crate::arrange::Layout::Split).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/main" => crate::arrange::arrange(crate::arrange::Layout::Main).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/grid" => crate::arrange::arrange(crate::arrange::Layout::Grid).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/undo" => crate::arrange::undo().map(|n| json!({ "ok": true, "windows": n })),
             "/check" => self.check(),
-            "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
+            "/overlay" => crate::desk::toggle_overlay().map(|on| json!({ "ok": true, "on": on })),
             "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
             "/clip/stop" => crate::desk::stop_replay().map(|_| json!({ "ok": true })),
             "/globe" => crate::wallpaper::wallpaper_set(self.app.clone(), !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
@@ -401,7 +362,7 @@ pub fn start(app: &AppHandle) {
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
     let game = Arc::new(Mutex::new(None));
-    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
+    let host = Arc::new(App { app: app.clone(), dir, race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
     std::thread::spawn(move || watch_match(game));
     if set.auto_clip {
         std::thread::spawn(crate::desk::follow_games);
@@ -453,14 +414,14 @@ mod tests {
         Snapshot {
             line: Line { target: "192.0.2.1".into(), last_ms: Some(17.0), avg_ms: Some(16.0), jitter_ms: Some(1.0), loss_pct: 0.0, online: true, history: vec![Some(15.0), None, Some(17.0)] },
             cpu_pct: 10.0,
-            gpu: Some(Gpu { temp_c: 34, util_pct: 3, vram_used_gb: 2.0, vram_total_gb: 24.0 }),
+            gpu: Some(Gpu { temp_c: 34, util_pct: 3, vram_used_gb: 2.0, vram_total_gb: 24.0, power_w: None }),
             game: Some("League of Legends".into()),
             ..Default::default()
         }
     }
 
     fn state(s: &Snapshot) -> Value {
-        state_of(s, Page::Clock, Sessions { waiting: 1, working: 2, since: Some(5) }, None)
+        state_of(s, Page::Clock, None)
     }
 
     #[test]
@@ -514,28 +475,11 @@ mod tests {
     #[test]
     fn stale_snapshot_has_no_numbers() {
         let v = state(&Snapshot { age_ms: 6000, ..snap() });
-        assert!(v["ping"].is_null() && v["hw"].is_null() && v["panel"].is_null());
-        assert_eq!(v["claude"]["waiting"], 1);
-        assert!(state(&Snapshot::default())["ping"].is_null(), "nothing measured yet is not a lost echo");
+        assert!(v["hw"].is_null() && v["panel"].is_null());
     }
 
     #[test]
-    fn spike_and_loss_alert() {
-        let alert = |last, avg| {
-            let mut s = snap();
-            s.line.last_ms = last;
-            s.line.avg_ms = avg;
-            state(&s)["ping"]["alert"].clone()
-        };
-        assert_eq!(alert(Some(60.0), Some(25.0)), true);
-        assert_eq!(alert(Some(54.0), Some(25.0)), false);
-        assert_eq!(alert(None, Some(25.0)), true);
-    }
-
-    #[test]
-    fn quick_presses_step_from_the_held_page() {
-        let first = next_page(None, Page::Clock, false);
-        assert_eq!((first, next_page(Some(first), Page::Clock, false)), (Page::Net, Page::Sys));
+    fn the_page_on_screen_is_told_with_its_scene() {
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
         assert_eq!(v["panel"], json!({ "page": "clock", "held": true, "scene": "desk" }), "the page on screen, whatever is held");
     }
@@ -553,14 +497,6 @@ mod tests {
         assert_eq!(hw(Snapshot { commit_gb: 72.0, commit_limit_gb: 79.1, ..snap() })["low"], true);
         assert_eq!(hw(Snapshot { commit_gb: 64.0, commit_limit_gb: 79.1, ..snap() })["low"], false);
         assert_eq!(hw(snap())["low"], false, "not read yet");
-    }
-
-    #[test]
-    fn since_is_the_newest_waiting_session() {
-        let agent = |state, since| crate::home::Agent { name: "n".into(), project: "p".into(), state, said: String::new(), since };
-        let s = sessions_of(&[agent("waiting", 10), agent("waiting", 30), agent("working", 99), agent("idle", 98)]);
-        assert_eq!(s, Sessions { waiting: 2, working: 1, since: Some(30) });
-        assert_eq!(sessions_of(&[agent("working", 99)]).since, None);
     }
 
     #[test]

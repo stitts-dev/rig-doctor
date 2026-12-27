@@ -12,6 +12,7 @@
 //! nothing and the window is never made.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,6 +37,8 @@ const MISSES: usize = 5;
 const HISTORY: usize = 120;
 /// Seconds the averages, jitter and loss are taken over.
 const WINDOW: usize = 60;
+/// How far back the power page goes.
+const POWER_SPAN_MS: u64 = 30 * 60_000;
 /// A game stays "the game" this long after losing focus, so a glance at another window changes nothing.
 #[cfg_attr(not(windows), allow(dead_code))]
 const GAME_HOLD: Duration = Duration::from_secs(4);
@@ -71,7 +74,12 @@ pub struct Gpu {
     pub util_pct: u32,
     pub vram_used_gb: f64,
     pub vram_total_gb: f64,
+    /// What the whole card draws. None when the card doesn't say.
+    pub power_w: Option<f64>,
 }
+
+/// One power reading: when, in milliseconds since 1970, then the GPU's watts and the CPU's.
+pub type Watts = (u64, Option<f64>, Option<f64>);
 
 /// League's own numbers for the running match, from its netstats log (one line per 10 s).
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -109,6 +117,8 @@ pub struct Snapshot {
     pub tarkov: Option<crate::tarkov::Tarkov>,
     /// The last time a game crashed while the app ran.
     pub crash: Option<crate::crash::Crash>,
+    /// The last half hour, oldest first. Sent only while the power page is up.
+    pub power: Option<Vec<Watts>>,
     /// The page a deck key is holding on screen, if it was asked for in the place the player is now:
     /// in the game, or out of it. None while the scene picks the page.
     pub hold: Option<Page>,
@@ -169,6 +179,7 @@ pub enum Page {
     Quest,
     History,
     Crash,
+    Power,
 }
 
 impl Page {
@@ -181,12 +192,25 @@ impl Page {
         match self {
             Page::Clock => Page::Net,
             Page::Net => Page::Sys,
-            Page::Sys if tarkov => Page::Raid,
+            Page::Sys => Page::Power,
+            Page::Power if tarkov => Page::Raid,
             Page::Raid if tarkov => Page::Map,
             Page::Map | Page::Quest if tarkov => Page::Quests,
             Page::Quests if tarkov => Page::Items,
             Page::Items if tarkov => Page::History,
             _ => Page::Clock,
+        }
+    }
+
+    /// The page `next` would have come from. A page outside the round goes back to the clock.
+    pub fn previous(self, tarkov: bool) -> Page {
+        let mut page = Page::Clock;
+        loop {
+            match page.next(tarkov) {
+                next if next == self => return page,
+                Page::Clock => return Page::Clock,
+                next => page = next,
+            }
         }
     }
 }
@@ -208,6 +232,7 @@ pub struct Panel {
     /// The process id of the last game that had focus.
     pub playing: Mutex<Option<u32>>,
     pub crash: Mutex<Option<crate::crash::Crash>>,
+    power: Mutex<VecDeque<Watts>>,
 }
 
 // ---------- pure parts ----------
@@ -402,12 +427,12 @@ pub fn game_name(exe: &str, title: &str) -> String {
     pick.chars().take(28).collect::<String>().trim_end().to_string()
 }
 
-/// The first GPU from `nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total
-/// --format=csv,noheader,nounits`: "66, 82, 9123, 24564".
+/// The first GPU from `nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total,
+/// power.draw --format=csv,noheader,nounits`: "66, 82, 9123, 24564, 366.41".
 pub fn parse_gpu(text: &str) -> Option<Gpu> {
     let mut n = text.lines().next()?.split(',').map(|v| v.trim().parse::<f64>());
     let (temp, util, used, total) = (n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?);
-    Some(Gpu { temp_c: temp as u32, util_pct: util as u32, vram_used_gb: round1(used / 1024.0), vram_total_gb: round1(total / 1024.0) })
+    Some(Gpu { temp_c: temp as u32, util_pct: util as u32, vram_used_gb: round1(used / 1024.0), vram_total_gb: round1(total / 1024.0), power_w: n.next().and_then(Result::ok).map(round1) })
 }
 
 /// Which display is the mini screen: the smallest one that is not primary and no bigger than
@@ -456,6 +481,9 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
     }
     let mut snap = read(&panel)?;
     snap.tarkov = app.state::<Arc<crate::tarkov::Watch>>().now();
+    if [shown, snap.hold].contains(&Some(Page::Power)) {
+        snap.power = Some(panel.power.lock().map_err(|e| e.to_string())?.iter().copied().collect());
+    }
     snap.scene = scene_of(&snap, snap.tarkov.as_ref().map(|t| t.raid.is_some()));
     if snap.mode == "game" && snap.league {
         let dir = crate::app_dir(&app);
@@ -637,11 +665,14 @@ fn place(app: &AppHandle, panel: &Panel) -> tauri::Result<()> {
 #[cfg(windows)]
 mod win {
     use super::*;
-    use std::collections::{HashSet, VecDeque};
+    use std::collections::HashSet;
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue, PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    };
     use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -871,8 +902,50 @@ mod win {
         }
     }
 
+    /// The processor's own energy counter, which Windows passes on without administrator rights.
+    struct CpuPower {
+        query: PDH_HQUERY,
+        counter: PDH_HCOUNTER,
+    }
+
+    impl CpuPower {
+        fn open() -> Option<CpuPower> {
+            let path: Vec<u16> = "\\Energy Meter(RAPL_Package0_PKG)\\Power\0".encode_utf16().collect();
+            let mut c = CpuPower { query: std::ptr::null_mut(), counter: std::ptr::null_mut() };
+            // SAFETY: the out-pointers are live fields and the path ends in a zero. `drop` closes the query.
+            unsafe {
+                if PdhOpenQueryW(std::ptr::null(), 0, &mut c.query) != 0 {
+                    return None;
+                }
+                // The first reading only starts the count.
+                (PdhAddEnglishCounterW(c.query, path.as_ptr(), 0, &mut c.counter) == 0 && PdhCollectQueryData(c.query) == 0).then_some(c)
+            }
+        }
+
+        /// Average watts since the last reading.
+        fn watts(&self) -> Option<f64> {
+            // SAFETY: a query and counter that `open` made, and a live local for the value. A double was
+            // asked for, so that is the field that is filled in.
+            unsafe {
+                let mut v: PDH_FMT_COUNTERVALUE = std::mem::zeroed();
+                let ok = PdhCollectQueryData(self.query) == 0 && PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, std::ptr::null_mut(), &mut v) == 0;
+                // The counter is in milliwatts.
+                (ok && v.CStatus == 0).then(|| round1(v.Anonymous.doubleValue / 1000.0)).filter(|w| *w > 0.0)
+            }
+        }
+    }
+
+    impl Drop for CpuPower {
+        fn drop(&mut self) {
+            if !self.query.is_null() {
+                // SAFETY: opened by `open`, and closed once.
+                unsafe { PdhCloseQuery(self.query) };
+            }
+        }
+    }
+
     fn read_gpu() -> Option<Gpu> {
-        let text = crate::run_capture("nvidia-smi", &["--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]).ok()?;
+        let text = crate::run_capture("nvidia-smi", &["--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw", "--format=csv,noheader,nounits"]).ok()?;
         parse_gpu(&text)
     }
 
@@ -887,6 +960,10 @@ mod win {
         if let Some(f) = foreground() {
             assert!(f.pid != 0);
         }
+        if let Some(p) = CpuPower::open() {
+            std::thread::sleep(Duration::from_millis(500));
+            println!("CPU {:?} W, GPU {:?}", p.watts(), read_gpu().and_then(|g| g.power_w));
+        }
         if let Some(g) = read_gpu() {
             assert!(g.vram_total_gb > 0.0);
         }
@@ -897,6 +974,7 @@ mod win {
     /// Measures once a second while the panel is showing and keeps the newest snapshot ready.
     pub fn sample_loop(panel: Arc<Panel>) {
         let icmp = Icmp::open();
+        let cpu_power = CpuPower::open();
         let me = std::process::id();
         let mut sys = sysinfo::System::new();
         let mut nets = sysinfo::Networks::new_with_refreshed_list();
@@ -946,6 +1024,18 @@ mod win {
                 }
             }
 
+            if tick % 3 == 0 {
+                let reading = (gpu.as_ref().and_then(|g| g.power_w), cpu_power.as_ref().and_then(CpuPower::watts));
+                if reading != (None, None) {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                    let mut power = panel.power.lock().unwrap();
+                    power.push_back((now, reading.0, reading.1));
+                    while power.front().is_some_and(|(at, ..)| now.saturating_sub(*at) > POWER_SPAN_MS) {
+                        power.pop_front();
+                    }
+                }
+            }
+
             let mut focus = None;
             if let Some(fg) = foreground().filter(|f| f.pid != me) {
                 let path = path_of(fg.pid);
@@ -986,6 +1076,7 @@ mod win {
                 ingame: None,
                 tarkov: None,
                 crash: None,
+                power: None,
                 hold: None,
                 scene: Scene::Desk,
                 idle_s: 0,
@@ -1006,9 +1097,17 @@ mod tests {
     #[test]
     fn page_next_cycles() {
         let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov); p }).take(n).collect::<Vec<_>>();
-        assert_eq!(from(Page::Clock, false, 3), [Page::Net, Page::Sys, Page::Clock]);
-        assert_eq!(from(Page::Clock, true, 8), [Page::Net, Page::Sys, Page::Raid, Page::Map, Page::Quests, Page::Items, Page::History, Page::Clock]);
+        assert_eq!(from(Page::Clock, false, 4), [Page::Net, Page::Sys, Page::Power, Page::Clock]);
+        assert_eq!(from(Page::Clock, true, 9), [Page::Net, Page::Sys, Page::Power, Page::Raid, Page::Map, Page::Quests, Page::Items, Page::History, Page::Clock]);
         assert_eq!(Page::Quests.next(false), Page::Clock, "the game closed while its page was up");
+        for tarkov in [false, true] {
+            for page in from(Page::Clock, tarkov, 9) {
+                assert_eq!(page.next(tarkov).previous(tarkov), page);
+            }
+        }
+        for page in [Page::Crash, Page::Quest] {
+            assert_eq!(page.previous(true), Page::Clock);
+        }
     }
 
     #[cfg(windows)]
@@ -1215,7 +1314,8 @@ mod tests {
 
     #[test]
     fn parses_nvidia_smi_rows() {
-        assert_eq!(parse_gpu("66, 82, 9123, 24564\r\n"), Some(Gpu { temp_c: 66, util_pct: 82, vram_used_gb: 8.9, vram_total_gb: 24.0 }));
+        assert_eq!(parse_gpu("66, 82, 9123, 24564, 366.41\r\n"), Some(Gpu { temp_c: 66, util_pct: 82, vram_used_gb: 8.9, vram_total_gb: 24.0, power_w: Some(366.4) }));
+        assert_eq!(parse_gpu("66, 82, 9123, 24564, [N/A]").unwrap().power_w, None);
         // Two GPUs: the first. No GPU, an error message, or a missing field: nothing.
         assert_eq!(parse_gpu("50, 1, 1024, 8192\n70, 99, 2048, 8192\n").unwrap().temp_c, 50);
         assert_eq!(parse_gpu(""), None);

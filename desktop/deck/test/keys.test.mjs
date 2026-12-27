@@ -9,14 +9,14 @@ const { Icons } = globalThis;
 const { face, action } = globalThis.Keys;
 const KINDS = JSON.parse(fs.readFileSync(new URL("../com.rigdoctor.deck.sdPlugin/manifest.json", import.meta.url), "utf8")).Actions.map((a) => a.UUID.split(".").pop());
 const LAYOUTS = ["split", "main", "grid", "undo"];
+/** Keys that do a thing and never say anything else. */
+const PLAIN = [...LAYOUTS, "back"];
 
 const state = {
-  ping: { ms: 17.4, online: true, alert: false },
   hw: { gpu_c: 34, cpu_pct: 10.2, hot: false },
   panel: { page: "clock", held: false },
-  claude: { waiting: 0, working: 2, since: null },
   route: { best: "direct", enough: true, tie: false },
-  mic: { muted: false },
+  overlay: { on: false },
   desktop: { name: "Games", code: false },
   clip: { on: true },
   match: null,
@@ -28,7 +28,7 @@ const look = (kind, s = state, local) => {
 };
 
 test("failed_poll_shows_dashes", () => {
-  for (const kind of KINDS.filter((k) => !LAYOUTS.includes(k))) {
+  for (const kind of KINDS.filter((k) => !PLAIN.includes(k))) {
     const f = face(kind, null);
     assert.deepEqual([f.text, f.alert, f.off], ["–", false, true], kind);
   }
@@ -43,25 +43,21 @@ test("every key has an icon, and a press that does something", () => {
 });
 
 test("a stale reading is a dash too", () => {
-  for (const kind of ["ping", "hw", "panel"]) assert.equal(face(kind, { ...state, ping: null, hw: null, panel: null }).text, "–");
+  for (const kind of ["power", "hw", "panel"]) assert.equal(face(kind, { ...state, hw: null, panel: null }).text, "–");
 });
 
 test("faces", () => {
-  const ping = (p) => look("ping", { ping: p });
-  assert.deepEqual(look("ping"), ["wifi", "Network", false, false]);
-  assert.deepEqual(ping({ ms: null, online: false, alert: true }), ["wifi", "Offline", true, false]);
-  assert.equal(ping({ ms: null, online: true, alert: true })[1], "Lost");
-  assert.equal(ping({ ms: 90, online: true, alert: true })[1], "Spike");
   assert.deepEqual(look("hw", { hw: { hot: true } }), ["chip", "GPU hot", true, false]);
   assert.deepEqual(look("hw", { hw: { hot: true, low: true } }), ["chip", "Memory low", true, false]);
   assert.deepEqual(look("hw", { hw: { low: true, crashed: true } }), ["chip", "Crashed", true, false]);
   assert.deepEqual(look("panel", { panel: { page: "net", held: true } }), ["pin", "Held", false, false]);
-  assert.equal(look("claude")[1], "2 working");
+  assert.deepEqual(look("power"), ["bolt", "Power", false, false]);
   assert.equal(look("route")[1], "Direct");
   assert.equal(look("route", { route: { best: "direct", enough: true, tie: true } })[1], "Route tie");
   assert.equal(look("route", { route: { best: "direct", enough: false, tie: false } })[1], "–");
   assert.equal(look("route", state, { check: { path: "relay", ms: 31 } })[1], "31 ms");
-  assert.deepEqual(look("mic", { mic: { muted: true } }), ["micOff", "Muted", true, false]);
+  assert.deepEqual(look("overlay"), ["gauge", "Overlay", false, true]);
+  assert.deepEqual(look("overlay", { overlay: { on: true } }), ["gauge", "Overlay on", false, false]);
   assert.deepEqual(look("work", { desktop: { name: "Code", code: true } }), ["code", "Code", false, false]);
   assert.deepEqual(look("clip"), ["record", "Save clip", false, false]);
   assert.deepEqual(look("clip", { clip: { on: false } }), ["film", "Clips off", false, true]);
@@ -77,15 +73,7 @@ test("match", () => {
 });
 
 test("no key repeats a number the mini screen shows", () => {
-  for (const kind of ["ping", "hw", "panel"]) assert.doesNotMatch(face(kind, state).text, /\d/, kind);
-});
-
-test("claude_lights_only_for_a_new_wait", () => {
-  const waiting = (since) => ({ claude: { waiting: 3, working: 2, since } });
-  assert.deepEqual(look("claude", waiting(20), { seen: 10 }), ["chat", "3 waiting", true, false]);
-  assert.equal(face("claude", waiting(10), { seen: 10 }).alert, false, "already seen");
-  assert.equal(face("claude", waiting(5), { seen: 10 }).alert, false, "the new one was answered elsewhere");
-  assert.equal(face("claude", waiting(20)).alert, false, "nothing known yet");
+  for (const kind of ["power", "hw", "panel"]) assert.doesNotMatch(face(kind, state).text, /\d/, kind);
 });
 
 test("actions", () => {
@@ -93,14 +81,14 @@ test("actions", () => {
   assert.equal(action("panel", 600), "/panel/auto");
   assert.equal(action("route", 600), "/open");
   assert.equal(action("clip", 600), "/clip/stop");
-  assert.equal(action("mic", 5000), "/mic", "a key with no hold does its press");
+  assert.equal(action("overlay", 5000), "/overlay", "a key with no hold does its press");
   assert.equal(action("split", 0), "/arrange/split");
   assert.equal(action("other", 0), null);
 });
 
 test("only a key with a hold waits to be let go", () => {
   const { instant } = Keys;
-  for (const kind of ["ping", "hw", "mic", "split"]) assert.ok(instant(kind, state), kind);
+  for (const kind of ["power", "hw", "back", "overlay", "split"]) assert.ok(instant(kind, state), kind);
   for (const kind of ["panel", "route", "clip"]) assert.ok(!instant(kind, state), kind);
   const raid = { ...state, tarkov: { raid: {}, picked: true } };
   for (const kind of ["match", "route", "split", "main", "grid"]) assert.ok(instant(kind, raid), kind);
@@ -112,7 +100,7 @@ test("the key of the page on the mini screen is marked", () => {
   const at = (page, more = {}) => ({ ...state, ...more, panel: { page, held: false, scene: "raid" } });
   const marked = (s) => KINDS.filter((k) => shown(k, s).on);
   const tarkov = { raid: { map: "Woods", since: null }, picked: false, front: true };
-  assert.deepEqual(marked(at("net")), ["ping"]);
+  assert.deepEqual(marked(at("power")), ["power"]);
   assert.deepEqual(marked(at("crash")), ["hw"]);
   assert.deepEqual(marked(at("clock")), []);
   for (const [page, kind] of [["map", "work"], ["quests", "match"], ["items", "globe"], ["raid", "route"]]) assert.deepEqual(marked(at(page, { tarkov })), [kind]);
@@ -174,5 +162,5 @@ test("tarkov", () => {
   assert.equal(action("match", 0, on({})), "/panel/quests");
   assert.equal(action("route", 600, on({ raid })), "/panel/raid");
   assert.equal(action("route", 0, on({ raid: null })), "/panel/history");
-  assert.equal(action("mic", 0, on({})), "/mic");
+  assert.equal(action("overlay", 0, on({})), "/overlay");
 });

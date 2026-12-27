@@ -54,6 +54,24 @@
         </div>
       </section>
 
+      <section class="page" id="page-power" aria-hidden="true">
+        <div class="label">GPU + CPU power · last 30 min</div>
+        <div class="big"><span id="powerNow">–</span><small>W</small></div>
+        <div id="powerPlot">
+          <span class="tick" id="powerTop"></span><span class="tick" id="powerMid"></span>
+          <svg id="powerChart" viewBox="0 0 680 118" preserveAspectRatio="none" aria-hidden="true">
+            <path id="powerGpuArea" /><path id="powerCpuArea" /><path id="powerSeam" /><path id="powerGrid" />
+          </svg>
+          <span class="tick" id="powerFrom">30 min ago</span><span class="tick" id="powerTo">now</span>
+        </div>
+        <div class="row">
+          <div class="cell"><span class="label"><i class="key gpu"></i>GPU</span><b id="powerGpu">–</b></div>
+          <div class="cell"><span class="label"><i class="key cpu"></i>CPU</span><b id="powerCpu">–</b></div>
+          <div class="cell"><span class="label">Average</span><b id="powerMean">–</b></div>
+          <div class="cell"><span class="label">Peak</span><b id="powerPeak">–</b></div>
+        </div>
+      </section>
+
       <section class="page" id="page-crash" aria-hidden="true">
         <div class="label" id="crashLabel">Crash</div>
         <div class="big" id="crashCause">–</div>

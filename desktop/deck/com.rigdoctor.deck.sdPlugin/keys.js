@@ -24,7 +24,7 @@
   };
 
   /** The key that brings up each page. */
-  const KEY_OF = { net: "ping", sys: "hw", crash: "hw", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe" };
+  const KEY_OF = { sys: "hw", crash: "hw", power: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe" };
 
   /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
   const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
@@ -50,8 +50,7 @@
   /**
    * A key's icon and the words under it, or `lines` for the one key that is all numbers. `state` is
    * the app's last answer, or null when it didn't answer. `local` holds what a press brought back
-   * for a moment: `clipped`, `check` ({path, ms}, or "busy"), and `seen`, when the newest waiting
-   * Claude session you already know about began to wait.
+   * for a moment: `clipped` and `check` ({path, ms}, or "busy").
    */
   function face(kind, state, local = {}) {
     if (state?.tarkov && state.panel?.scene !== "game") {
@@ -65,20 +64,12 @@
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
     switch (kind) {
-      case "claude": {
-        const c = state?.claude;
-        if (!c) return none("chat");
-        if (c.waiting) return key("chat", `${c.waiting} waiting`, { alert: c.since > local.seen });
-        return c.working ? key("chat", `${c.working} working`) : key("chat", "Idle", { off: true });
-      }
       // The mini screen shows the numbers. These keys only bring up its pages, and speak up when
       // something is wrong, so nothing is on both screens.
-      case "ping": {
-        const p = state?.ping;
-        if (!p) return none("wifi");
-        if (!p.alert) return key("wifi", "Network");
-        return key("wifi", !p.online ? "Offline" : p.ms == null ? "Lost" : "Spike", { alert: true });
-      }
+      case "power":
+        return state?.panel ? key("bolt", "Power") : none("bolt");
+      case "back":
+        return key("back", "Back");
       case "hw": {
         const h = state?.hw;
         if (!h) return none("chip");
@@ -97,10 +88,9 @@
         if (!r?.enough) return none("route");
         return key("route", r.tie ? "Route tie" : r.best === "relay" ? "Relay" : "Direct");
       }
-      case "mic": {
-        const m = state?.mic;
-        if (!m) return none("mic");
-        return m.muted ? key("micOff", "Muted", { alert: true }) : key("mic", "Live");
+      case "overlay": {
+        const o = state?.overlay;
+        return o ? key("gauge", o.on ? "Overlay on" : "Overlay", { off: !o.on }) : none("gauge");
       }
       case "work": {
         const d = state?.desktop;
@@ -148,7 +138,7 @@
   }
 
   const PRESS = {
-    claude: "/claude", ping: "/panel/net", hw: "/panel/sys", panel: "/panel/next", route: "/check", mic: "/mic", work: "/work", clip: "/clip",
+    power: "/panel/power", hw: "/panel/sys", back: "/panel/previous", panel: "/panel/next", route: "/check", overlay: "/overlay", work: "/work", clip: "/clip",
     match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo",
   };
   const HOLD = { panel: "/panel/auto", route: "/open", clip: "/clip/stop" };

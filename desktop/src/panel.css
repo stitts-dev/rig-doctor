@@ -36,6 +36,7 @@ b { font-weight: 700; }
 #stage[data-page="quest"] #page-quest,
 #stage[data-page="map"] #page-map,
 #stage[data-page="crash"] #page-crash,
+#stage[data-page="power"] #page-power,
 #stage[data-page="history"] #page-history { opacity: 1; }
 
 #page-clock { inset: 60px 30px 44px; }
@@ -65,6 +66,21 @@ b { font-weight: 700; }
 .meter.off .bar { visibility: hidden; height: 0; margin: 0; }
 
 #page-sys .cell b { font-size: 28px; }
+
+/* Power: the CPU's share stacked on the GPU's, so the top edge is the two together. */
+#page-power .big { font-size: 72px; }
+#powerPlot { position: relative; height: 140px; }
+#powerChart { position: absolute; inset: 0 0 auto 60px; width: 680px; height: 118px; }
+#powerGpuArea, .key.gpu { fill: #5c5c5c; background: #5c5c5c; }
+#powerCpuArea, .key.cpu { fill: #d6d6d6; background: #d6d6d6; }
+#powerSeam { fill: none; stroke: #000; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#powerGrid { fill: none; stroke: #fff; stroke-opacity: 0.16; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.key { display: inline-block; width: 13px; height: 13px; margin-right: 8px; }
+.tick { position: absolute; font-size: 15px; line-height: 18px; color: var(--ink-3); }
+#powerTop { left: 0; top: -2px; }
+#powerMid { left: 0; top: 50px; }
+#powerFrom { left: 60px; bottom: 0; }
+#powerTo { right: 0; bottom: 0; }
 
 /* A game's crash: what it was, in words, then the numbers behind it. */
 #crashCause { font-size: 84px; }

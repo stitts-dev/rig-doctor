@@ -84,6 +84,8 @@ interface Snapshot {
   /** Set while Escape from Tarkov runs. */
   tarkov: Tarkov | null;
   crash: Crash | null;
+  /** When, the GPU's watts and the CPU's, oldest first. Only while the power page is up. */
+  power: [number, number | null, number | null][] | null;
   /** The page a deck key is holding, or null while the scene picks it. */
   hold: Page | null;
   /** What is going on: see `Scene` in src-tauri/src/panel.rs. The deck goes by it too. */
@@ -91,9 +93,9 @@ interface Snapshot {
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash";
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power";
 const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
-const PAGES: Page[] = ["clock", "net", "sys", "crash", ...TARKOV_PAGES];
+const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", ...TARKOV_PAGES];
 
 /** The one page each scene shows. It stays until the scene changes or a deck key asks for another. */
 const HOME: Record<Snapshot["scene"], Page> = { desk: "clock", away: "clock", afk: "clock", game: "net", raid: "map", lobby: "quests" };
@@ -534,6 +536,48 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
   );
 }
 
+const POWER_SPAN_MS = 30 * 60_000;
+/** Readings come every 3 s. A longer break than this is a break in the drawing too. */
+const POWER_BREAK_MS = 20_000;
+
+/** What the GPU and the CPU drew. Each is what the part itself reports, so this is not the whole PC. */
+function renderPower(all: NonNullable<Snapshot["power"]>): void {
+  const now = all.at(-1);
+  const watts = (id: string, v: number | null | undefined): void => (v == null ? text(id, DASH) : unit(id, String(Math.round(v)), "W"));
+  const sums = all.map(([, gpu, cpu]) => (gpu ?? 0) + (cpu ?? 0));
+  const peak = Math.max(0, ...sums);
+  text("powerNow", now ? String(Math.round(sums[sums.length - 1])) : DASH);
+  watts("powerGpu", now?.[1]);
+  watts("powerCpu", now?.[2]);
+  watts("powerMean", sums.length ? sums.reduce((a, b) => a + b, 0) / sums.length : null);
+  watts("powerPeak", sums.length ? peak : null);
+
+  const W = 680;
+  const H = 118;
+  const top = Math.max(200, Math.ceil(peak / 200) * 200);
+  text("powerTop", `${top} W`);
+  text("powerMid", `${top / 2} W`);
+  const from = Date.now() - POWER_SPAN_MS;
+  const x = (at: number): string => (Math.max(0, (at - from) / POWER_SPAN_MS) * W).toFixed(1);
+  const y = (w: number): string => (H - (w / top) * H).toFixed(1);
+  const runs: (typeof all)[] = [];
+  all.forEach((p, i) => (i && p[0] - all[i - 1][0] <= POWER_BREAK_MS ? runs[runs.length - 1].push(p) : runs.push([p])));
+  let gpuArea = "";
+  let cpuArea = "";
+  let seam = "";
+  for (const run of runs) {
+    const edge = run.map(([at, gpu]) => `${x(at)} ${y(gpu ?? 0)}`);
+    const sum = run.map(([at, gpu, cpu]) => `${x(at)} ${y((gpu ?? 0) + (cpu ?? 0))}`);
+    gpuArea += `M${x(run[0][0])} ${H}L${edge.join("L")}L${x(run[run.length - 1][0])} ${H}Z`;
+    cpuArea += `M${edge.join("L")}L${sum.reverse().join("L")}Z`;
+    seam += `M${edge.join("L")}`;
+  }
+  $("powerGpuArea").setAttribute("d", gpuArea);
+  $("powerCpuArea").setAttribute("d", cpuArea);
+  $("powerSeam").setAttribute("d", seam);
+  $("powerGrid").setAttribute("d", `M0 0.5H${W}M0 ${H / 2}H${W}M0 ${H - 0.5}H${W}`);
+}
+
 const CAUSES: Record<Crash["cause"], [string, string]> = {
   memory: ["Out of memory", "Windows had no memory left to give the game."],
   driver: ["Driver reset", "The graphics driver stopped and restarted."],
@@ -571,6 +615,7 @@ function render(snap: Snapshot): void {
   text("ctx", shown === "clock" ? dateLine() : snap.scene === "desk" ? (snap.focus ?? "Desktop") : (snap.tarkov && snap.scene !== "game" ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
   if (snap.tarkov) renderTarkov(snap.tarkov, snap);
   if (snap.crash) renderCrash(snap.crash);
+  if (snap.power) renderPower(snap.power);
   text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
 
   // Clock page strip.

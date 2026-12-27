@@ -19,10 +19,10 @@
   },
   "Actions": [
     {
-      "UUID": "com.rigdoctor.deck.claude",
+      "UUID": "com.rigdoctor.deck.power",
       "Icon": "icons/plugin.png",
-      "Name": "Claude",
-      "Tooltip": "Sessions waiting on you. Press to open Claude.",
+      "Name": "Power",
+      "Tooltip": "Power drawn over the last half hour, on the mini screen.",
       "States": [
         {
           "Image": "icons/plugin.png"
@@ -36,10 +36,10 @@
       ]
     },
     {
-      "UUID": "com.rigdoctor.deck.ping",
+      "UUID": "com.rigdoctor.deck.back",
       "Icon": "icons/plugin.png",
-      "Name": "Ping",
-      "Tooltip": "This line's ping. Press to show Network on the mini screen.",
+      "Name": "Back",
+      "Tooltip": "The page before, on the mini screen.",
       "States": [
         {
           "Image": "icons/plugin.png"
@@ -104,10 +104,10 @@
       ]
     },
     {
-      "UUID": "com.rigdoctor.deck.mic",
+      "UUID": "com.rigdoctor.deck.overlay",
       "Icon": "icons/plugin.png",
-      "Name": "Mic mute",
-      "Tooltip": "Mutes every microphone, or gives them back.",
+      "Name": "Overlay",
+      "Tooltip": "NVIDIA's statistics over the game, on or off.",
       "States": [
         {
           "Image": "icons/plugin.png"
