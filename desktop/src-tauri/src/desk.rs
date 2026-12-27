@@ -351,7 +351,13 @@ mod win {
         files(root).filter(|p| p.is_dir()).flat_map(|d| files(&d)).filter(|p| p.extension().is_some_and(|e| e == "png" || e == "jxr")).collect()
     }
 
-    /// Has the NVIDIA app take a screenshot, and answers with its file.
+    /// Whether no program has the file open any more, so all of it has been written.
+    fn finished(file: &std::path::Path) -> bool {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(file).is_ok()
+    }
+
+    /// Has the NVIDIA app take a screenshot, and answers with its file once it is complete.
     pub fn screenshot() -> Result<std::path::PathBuf, String> {
         const MISSING: &str = "The NVIDIA app is not here.";
         let folder = read(NVIDIA, "DefaultPathW", RRF_RT_REG_BINARY).ok_or(MISSING)?;
@@ -364,6 +370,8 @@ mod win {
             let mut new: Vec<_> = pictures(&folder).difference(&before).cloned().collect();
             match new.len() {
                 0 => std::thread::sleep(Duration::from_millis(100)),
+                // Read too soon, it is a picture with its lower part missing.
+                1 if !finished(&new[0]) => std::thread::sleep(Duration::from_millis(50)),
                 1 => return Ok(new.remove(0)),
                 // The player took one too, and theirs must not be deleted.
                 _ => return Err("Two screenshots were taken at once.".into()),

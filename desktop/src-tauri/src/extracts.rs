@@ -73,7 +73,8 @@ fn listed(lines: &[String]) -> Option<Vec<Listed>> {
             // "Hostile to UN Force", under the exit they guard. Unasked for, it says "Not hostile".
             above.closed = true;
         } else {
-            code |= is_code;
+            // The compass shows a code too, with no name after it.
+            code = is_code;
         }
     }
     (!names.is_empty()).then_some(names)
@@ -221,15 +222,7 @@ pub fn wait_for_key(wanted: impl Fn() -> bool) -> bool {
 #[cfg(windows)]
 pub fn look() -> Result<Option<Vec<Listed>>, String> {
     let file = crate::desk::screenshot()?;
-    // The file is there before all of it has been written.
-    let mut text = text_in(&file);
-    for _ in 0..10 {
-        if text.is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        text = text_in(&file);
-    }
+    let text = text_in(&file);
     if let Err(e) = std::fs::remove_file(&file) {
         eprintln!("extracts: {}: {e}", file.display());
     }
@@ -291,6 +284,13 @@ mod tests {
         // The PMC's Railway Exfil and the Scav's are two, as in the game's list.
         assert_eq!(names(&all), ["UN Power Station V-Ex", "Roadside Pipeline", "Exit to Railway", "Saferoom Exfil", "UN Checkpoint", "Railway Exfil", "Railway Exfil", "Path to River (Flare)", "Transit to Customs", "Transit to Streets of Tarkov"]);
         assert!(all.iter().all(|w| w.x.is_some()));
+    }
+
+    #[test]
+    fn codes_and_lost_letters_find_their_exit() {
+        let read = "EXFILØ2 ZB-1Ø13\nEXFILØ3 ZB-IØII\nEXFILØ4 Checkpoint\nEXFILØ8 Gate Near Medblock\n313m\nEXFILØ5\n16:15\n00XX0 I pvp";
+        let customs = [("ZB-1011", "pmc"), ("ZB-1012", "pmc"), ("ZB-1013", "pmc"), ("Reserve Checkpoint", "scav"), ("UN Checkpoint", "pmc"), ("Gate Near Medblock", "scav")].map(|(n, w)| exit(n, n, w, 0.0));
+        assert_eq!(names(&ways(&customs, false, &[], listed(&lines(read)).as_deref())), ["ZB-1013", "ZB-1011", "UN Checkpoint", "Gate Near Medblock"]);
     }
 
     #[test]
