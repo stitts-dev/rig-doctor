@@ -272,6 +272,14 @@ mod tests {
         assert_eq!((apart("abc", "abc"), apart("abc", "abd"), apart("", "ab"), apart("kitten", "sitting")), (0, 1, 2, 3));
     }
 
+    /// Takes a real screenshot, reads it and deletes it.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn real_look() {
+        println!("{:?}", look());
+    }
+
     /// Reads a picture named by RIG_DOCTOR_PICTURE.
     #[cfg(windows)]
     #[test]
