@@ -154,6 +154,13 @@ b { font-weight: 700; }
 .exit.scav span, .exit.transit span { background: #000; color: var(--ink); box-shadow: 0 0 0 1px var(--ink-3); }
 .exit.transit { border-radius: 50%; }
 .exit.transit span { font-weight: 400; }
+#mapGoals.ways li { font-size: 13px; line-height: 1.25; margin-bottom: 5px; }
+#mapGoals.ways li b { align-self: center; width: auto; height: auto; border-radius: 0; border-width: 1px; padding: 0 4px; font-size: 11px; }
+/* One the game has closed to this player stays, but out of the way. */
+.exit.closed, .exit.closed span { background: #000; color: var(--ink-3); border-color: var(--ink-3); text-decoration: line-through; }
+.exit.closed { border: 2px solid var(--ink-3); }
+.exit.closed span { box-shadow: 0 0 0 1px var(--ink-4); }
+#mapGoals.ways li.closed { color: var(--ink-3); }
 #mapWays { font-size: 13px; line-height: 1.3; margin: 6px 0; padding-top: 6px; border-top: 1px solid var(--line); }
 #mapSide { flex: 1; min-width: 0; padding: 16px 12px 10px; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #000; }
 #mapSide .label { font-size: 15px; letter-spacing: 0.06em; white-space: normal; }

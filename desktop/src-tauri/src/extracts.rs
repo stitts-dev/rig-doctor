@@ -1,7 +1,9 @@
 //! The ways out a player has in this Tarkov raid. The logs name only the Scav exits a PMC was given.
 //! The rest are in the list the game itself shows at the start of a raid and on a double press of O,
 //! so that is read from a screenshot the NVIDIA app takes, by Windows' own text recognition, on this
-//! PC. The screenshot is deleted once read. Nothing here looks inside the game or sends it a key.
+//! PC. The screenshot is deleted once read. To know when the list is up, the game's own key for it is
+//! watched for while a raid is on and the game is in front. Nothing here looks inside the game or
+//! sends it a key.
 use crate::tarkov::Exit;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,15 @@ pub struct Way {
     pub who: String,
     pub x: Option<f64>,
     pub z: Option<f64>,
+    /// The game says it won't let this player out now.
+    pub closed: bool,
+}
+
+/// A line of the game's list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    name: String,
+    closed: bool,
 }
 
 /// A name as text recognition can be compared: letters and digits, with the ones it mixes up made one.
@@ -45,10 +56,10 @@ fn apart(a: &str, b: &str) -> usize {
 }
 
 /// The names in the game's list, from the lines of text in a picture: each follows its code, "EXFIL03"
-/// or "TRANSIT01", on the same line or the next. None when the list isn't in the picture.
+/// or "TRANSIT01", on the same line or the next, and what it asks for is under it. None when the list isn't in the picture.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn listed(lines: &[String]) -> Option<Vec<String>> {
-    let mut names = Vec::new();
+fn listed(lines: &[String]) -> Option<Vec<Listed>> {
+    let mut names: Vec<Listed> = Vec::new();
     let mut code = false;
     for line in lines {
         let (first, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
@@ -56,8 +67,11 @@ fn listed(lines: &[String]) -> Option<Vec<String>> {
         let is_code = (word.starts_with("exf") && (6..=8).contains(&word.len())) || (word.starts_with("trans1t") && word.len() > 7);
         let name = if is_code { rest } else { line.trim() };
         if (is_code || code) && name.chars().any(char::is_alphabetic) {
-            names.push(name.to_string());
+            names.push(Listed { name: name.to_string(), closed: false });
             code = false;
+        } else if let (Some(above), true) = (names.last_mut(), word == "h0st11e") {
+            // "Hostile to UN Force", under the exit they guard. Unasked for, it says "Not hostile".
+            above.closed = true;
         } else {
             code |= is_code;
         }
@@ -67,14 +81,13 @@ fn listed(lines: &[String]) -> Option<Vec<String>> {
 
 /// The ways out of a raid: the listed ones when the list has been read, else every one this side
 /// may have. `granted` are the Scav exits the logs say this PMC was given.
-pub fn ways(exits: &[Exit], scav: bool, granted: &[String], listed: Option<&[String]>) -> Vec<Way> {
+pub fn ways(exits: &[Exit], scav: bool, granted: &[String], listed: Option<&[Listed]>) -> Vec<Way> {
     let mine = |e: &Exit| e.who == "shared" || if scav { e.who == "scav" } else { e.who != "scav" || granted.contains(&e.id) };
-    let way = |e: &Exit| Way { name: e.name.clone(), who: e.who.clone(), x: Some(e.x), z: Some(e.z) };
+    let way = |e: &Exit| Way { name: e.name.clone(), who: e.who.clone(), x: Some(e.x), z: Some(e.z), closed: false };
     let mut out: Vec<Way> = Vec::new();
     let mut add = |w: Way| {
-        // One gate is often listed once for each side.
         let near = |a: Option<f64>, b: Option<f64>| a.zip(b).is_none_or(|(a, b)| (a - b).abs() < 30.0);
-        if !out.iter().any(|o| o.name == w.name && near(o.x, w.x) && near(o.z, w.z)) {
+        if !out.iter().any(|o| o.name == w.name && o.who == w.who && near(o.x, w.x) && near(o.z, w.z)) {
             out.push(w);
         }
     };
@@ -82,17 +95,17 @@ pub fn ways(exits: &[Exit], scav: bool, granted: &[String], listed: Option<&[Str
         exits.iter().filter(|e| mine(e)).for_each(|e| add(way(e)));
         return out;
     };
-    for name in listed {
-        let read = plain(name);
+    for Listed { name, closed } in listed {
+        let (read, closed) = (plain(name), *closed);
         let off = |e: &&Exit| apart(&read, &plain(&e.name));
         let best = exits.iter().map(|e| off(&e)).min().filter(|d| *d <= (read.chars().count() / 4).max(1));
         let found: Vec<&Exit> = exits.iter().filter(|e| Some(off(e)) == best).collect();
         if found.is_empty() {
-            add(Way { name: name.clone(), who: "shared".into(), x: None, z: None });
+            add(Way { name: name.clone(), who: "shared".into(), x: None, z: None, closed });
         }
         // The list is right even where the data has the exit down for the other side.
         let own = found.iter().any(|e| mine(e));
-        found.into_iter().filter(|e| !own || mine(e)).for_each(|e| add(way(e)));
+        found.into_iter().filter(|e| !own || mine(e)).for_each(|e| add(Way { closed, ..way(e) }));
     }
     out
 }
@@ -152,9 +165,61 @@ fn text_in(file: &Path) -> windows::core::Result<Vec<String>> {
     lines.into_iter().map(|l| Ok(l.Text()?.to_string())).collect()
 }
 
+/// The key that shows the list, from the game's own settings. O unless it was changed, and None when
+/// it is one this can't watch for.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn list_key(settings: &str) -> Option<u8> {
+    let v: serde_json::Value = serde_json::from_str(settings.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let set = v["keyBindings"].as_array().into_iter().flatten().find(|k| k["keyName"] == "WatchTimerAndExits");
+    let Some(set) = set else { return Some(b'O') };
+    let keys: Vec<&str> = set["variants"][0]["keyCode"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).collect();
+    match keys[..] {
+        // Letters and digits have the same number in Windows as in text.
+        [k] if k.len() == 1 => Some(k.as_bytes()[0].to_ascii_uppercase()).filter(u8::is_ascii_alphanumeric),
+        _ => None,
+    }
+}
+
+/// Waits for a double press of the list's key with the game in front. Stops when `wanted` says no.
+#[cfg(windows)]
+pub fn wait_for_key(wanted: impl Fn() -> bool) -> bool {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    /// The longest between the two presses.
+    const DOUBLE: Duration = Duration::from_millis(500);
+    let settings = std::env::var_os("APPDATA").and_then(|d| std::fs::read_to_string(Path::new(&d).join(r"Battlestate Games\Escape from Tarkov\Settings\Control.ini")).ok());
+    let Some(key) = list_key(&settings.unwrap_or_default()) else { return false };
+    let in_front = || {
+        let mut text = [0u16; 32];
+        // SAFETY: the buffer's own length is passed, and any window handle is allowed.
+        let n = unsafe { GetWindowTextW(GetForegroundWindow(), text.as_mut_ptr(), text.len() as i32) };
+        String::from_utf16_lossy(&text[..n.max(0) as usize]) == "EscapeFromTarkov"
+    };
+    let (mut was, mut last, mut looked) = (true, None::<Instant>, Instant::now());
+    loop {
+        // SAFETY: takes a key's number and nothing else.
+        let down = unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+        if down && !was && in_front() {
+            if last.is_some_and(|l| l.elapsed() < DOUBLE) {
+                return true;
+            }
+            last = Some(Instant::now());
+        }
+        was = down;
+        if looked.elapsed() > Duration::from_secs(1) {
+            if !wanted() {
+                return false;
+            }
+            looked = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
 /// Takes a screenshot and reads the game's list from it. None when the list wasn't up.
 #[cfg(windows)]
-pub fn look() -> Result<Option<Vec<String>>, String> {
+pub fn look() -> Result<Option<Vec<Listed>>, String> {
     let file = crate::desk::screenshot()?;
     // The file is there before all of it has been written.
     let mut text = text_in(&file);
@@ -172,7 +237,7 @@ pub fn look() -> Result<Option<Vec<String>>, String> {
 }
 
 #[cfg(not(windows))]
-pub fn look() -> Result<Option<Vec<String>>, String> {
+pub fn look() -> Result<Option<Vec<Listed>>, String> {
     Err("Only on Windows.".into())
 }
 
@@ -223,9 +288,16 @@ mod tests {
         let list = listed(&lines(READ)).unwrap();
         assert_eq!(list.len(), 10);
         let all = ways(&mall(), false, &["s_rail".into()], Some(&list));
-        // The two Railway Exfils are one gate.
-        assert_eq!(names(&all), ["UN Power Station V-Ex", "Roadside Pipeline", "Exit to Railway", "Saferoom Exfil", "UN Checkpoint", "Railway Exfil", "Path to River (Flare)", "Transit to Customs", "Transit to Streets of Tarkov"]);
+        // The PMC's Railway Exfil and the Scav's are two, as in the game's list.
+        assert_eq!(names(&all), ["UN Power Station V-Ex", "Roadside Pipeline", "Exit to Railway", "Saferoom Exfil", "UN Checkpoint", "Railway Exfil", "Railway Exfil", "Path to River (Flare)", "Transit to Customs", "Transit to Streets of Tarkov"]);
         assert!(all.iter().all(|w| w.x.is_some()));
+    }
+
+    #[test]
+    fn an_exit_whose_guards_are_hostile_is_closed() {
+        let shut: Vec<String> = ways(&mall(), false, &[], listed(&lines(&READ.replace("Not hostile", "Hostile"))).as_deref()).into_iter().filter(|w| w.closed).map(|w| w.name).collect();
+        assert_eq!(shut, ["UN Power Station V-Ex", "UN Checkpoint"]);
+        assert!(!ways(&mall(), false, &[], listed(&lines(READ)).as_deref()).iter().any(|w| w.closed));
     }
 
     #[test]
@@ -236,8 +308,8 @@ mod tests {
 
     #[test]
     fn an_exit_the_data_lacks_is_named_without_a_place() {
-        let all = ways(&mall(), false, &[], Some(&["Brand New Tunnel".into()]));
-        assert_eq!(all, [Way { name: "Brand New Tunnel".into(), who: "shared".into(), x: None, z: None }]);
+        let all = ways(&mall(), false, &[], Some(&[Listed { name: "Brand New Tunnel".into(), closed: false }]));
+        assert_eq!(all, [Way { name: "Brand New Tunnel".into(), who: "shared".into(), x: None, z: None, closed: false }]);
     }
 
     #[test]
@@ -265,6 +337,15 @@ mod tests {
         out.follow(&dir);
         assert_eq!(out.granted.as_ref().unwrap().1, ["ex_a", "ex_b"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_lists_key_is_the_games_own_setting() {
+        let set = |keys: &str| format!(r#"{{"keyBindings":[{{"keyName":"WatchTime","variants":[{{"keyCode":["P"]}}]}},{{"keyName":"WatchTimerAndExits","variants":[{{"keyCode":[{keys}]}},{{"keyCode":[]}}]}}]}}"#);
+        assert_eq!(list_key(&set(r#""O""#)), Some(b'O'));
+        assert_eq!(list_key(&set(r#""k""#)), Some(b'K'));
+        assert_eq!((list_key(&set(r#""LeftShift","O""#)), list_key(&set(r#""Mouse3""#)), list_key(&set(""))), (None, None, None));
+        assert_eq!(list_key(""), Some(b'O'), "no settings to read");
     }
 
     #[test]

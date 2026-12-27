@@ -55,7 +55,7 @@ interface Tarkov {
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
   view: { map: string | null; quest: string | null; floor: number; zoom: number; quests: boolean };
   /** The ways out of the raid that is on. One the public data lacks has no place. */
-  ways: { name: string; who: string; x: number | null; z: number | null }[];
+  ways: { name: string; who: string; x: number | null; z: number | null; closed: boolean }[];
   /** Whether they are the game's own list, and not every one there could be. */
   listed: boolean;
 }
@@ -363,11 +363,23 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
     text("mapWays", "");
   } else {
     text("mapTitle", !mine ? "Extracts" : `${listed ? "Your" : "Possible"} ${raid.scav ? "Scav " : ""}extracts`);
-    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "To see only yours, press O twice, then hold Zoom." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
+    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "Press O twice in the raid to see only yours." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
   }
+  // The game's list in its own order, or until it is read, the Scav exits the logs say a PMC was given.
+  const rows = view.quests || !mine ? [] : listed ? all : all.filter((e) => e.who === "scav" && !raid.scav);
   $("mapWays").hidden = !$("mapWays").textContent;
 
+  $("mapGoals").classList.toggle("ways", rows.length > 0);
   $("mapGoals").replaceChildren(
+    ...rows.map((e) => {
+      const li = document.createElement("li");
+      li.textContent = e.name.replace(/^Transit to /, "To ");
+      const closed = "closed" in e && e.closed;
+      li.classList.toggle("closed", closed);
+      if (closed) li.append(Object.assign(document.createElement("b"), { textContent: "Closed" }));
+      if (e.who === "scav" && !raid?.scav) li.append(Object.assign(document.createElement("b"), { textContent: "Scav" }));
+      return li;
+    }),
     ...numbered.slice(from, from + SIDE_ROWS).map((n, i) => {
       const li = document.createElement("li");
       const b = document.createElement("b");
@@ -406,7 +418,7 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
   };
   const ways = exits.map((e) => {
     // A Scav's exit is only marked as one where the other kind is there too.
-    const el = put(`exit ${e.who === "scav" && raid?.scav && mine ? "" : e.who}`, e.x, e.z, "");
+    const el = put(`exit ${e.who === "scav" && raid?.scav && mine ? "" : e.who}${"closed" in e && e.closed ? " closed" : ""}`, e.x, e.z, "");
     const name = Object.assign(document.createElement("span"), { textContent: e.name.replace(/^Transit to /, "To ") });
     // Under the quests a way out is only a mark.
     if (!view.quests) el.append(name);

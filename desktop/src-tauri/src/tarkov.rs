@@ -7,7 +7,7 @@
 //! logs say all of this, and its anti-cheat has every reason to dislike a program that looks inside.
 
 use crate::panel::{Page, Panel};
-use crate::extracts::{ways, Output, Way};
+use crate::extracts::{ways, Listed, Output, Way};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1075,7 +1075,7 @@ impl Tarkov {
 /// player has looked at the news, every raid in the logs, kept after the game closes, and the list
 /// of extracts read last, with when its raid began.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>, Mutex<Option<(String, Vec<String>)>>);
+pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>, Mutex<Option<(String, Vec<Listed>)>>);
 
 impl Watch {
     pub fn now(&self) -> Option<Tarkov> {
@@ -1095,8 +1095,42 @@ impl Watch {
         Ok(true)
     }
 
+    /// Reads the list for a raid as it comes up by itself, and again each time the player brings it
+    /// up, since an exit can close, until the raid is over. Each try is logged. `fresh` is false
+    /// for a raid that was on already when the app started.
+    #[cfg(windows)]
+    fn sync_extracts(&self, since: &str, fresh: bool, log: &Path) {
+        let on = || self.now().and_then(|t| t.raid?.since).as_deref() == Some(since);
+        let read = |when: &str| {
+            let done = self.read_extracts();
+            let said = match &done {
+                Ok(true) => format!("read {} names", self.extracts(Some(since)).map_or(0, |n| n.len())),
+                Ok(false) => "the list wasn't up".into(),
+                Err(e) => e.clone(),
+            };
+            let kept = std::fs::read_to_string(log).unwrap_or_default();
+            let mut lines: Vec<&str> = kept.lines().collect();
+            lines.drain(..lines.len().saturating_sub(49));
+            let _ = std::fs::write(log, format!("{}{}raid {since}, {when}, at {}: {said}\n", lines.join("\n"), if lines.is_empty() { "" } else { "\n" }, crate::geoip::now_secs()));
+            done == Ok(true)
+        };
+        for _ in 0..if fresh { 3 } else { 0 } {
+            if !on() || read("as it began") {
+                break;
+            }
+            std::thread::sleep(EVERY);
+        }
+        while crate::extracts::wait_for_key(on) {
+            // It takes a moment to come up.
+            std::thread::sleep(Duration::from_millis(400));
+            if !read("on its key") {
+                read("on its key, again");
+            }
+        }
+    }
+
     /// The list read for the raid that began then.
-    fn extracts(&self, since: Option<&str>) -> Option<Vec<String>> {
+    fn extracts(&self, since: Option<&str>) -> Option<Vec<Listed>> {
         self.3.lock().ok()?.as_ref().filter(|(at, _)| Some(at.as_str()) == since).map(|(_, names)| names.clone())
     }
 
@@ -1228,9 +1262,9 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
     let mut held: Option<Page> = None;
     let mut raiding = false;
     let mut output = Output::default();
-    // When the raid that is on began. None until the logs have been read once: the game shows its
-    // list only as a raid begins, so one already on is left to the deck's key.
-    let mut began: Option<Option<String>> = None;
+    // When the raid that is on began.
+    let mut began: Option<String> = None;
+    let mut first = true;
     loop {
         let logs = crate::panel::program_path(GAME).and_then(|exe| Some(Path::new(&exe).parent()?.join("Logs")));
         let Some(logs) = logs else {
@@ -1240,7 +1274,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
                 let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
-                (output, began) = (Output::default(), None);
+                (output, began, first) = (Output::default(), None, false);
             }
             std::thread::sleep(IDLE_EVERY);
             continue;
@@ -1294,19 +1328,15 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
             }
         }
         raiding = log.raid.is_some();
-        if began.replace(since.clone()).is_some_and(|was| was != since) && since.is_some() {
-            let watch = watch.clone();
-            // The list comes up by itself for a moment.
-            std::thread::spawn(move || {
-                for _ in 0..3 {
-                    match watch.read_extracts() {
-                        Ok(true) => break,
-                        Ok(false) => std::thread::sleep(EVERY),
-                        Err(e) => return eprintln!("extracts: {e}"),
-                    }
-                }
-            });
+        if began != since {
+            began.clone_from(&since);
+            #[cfg(windows)]
+            if let Some(since) = since {
+                let (watch, log) = (watch.clone(), dir.join("extracts.log"));
+                std::thread::spawn(move || watch.sync_extracts(&since, !first, &log));
+            }
         }
+        first = false;
         std::thread::sleep(EVERY);
     }
 }
