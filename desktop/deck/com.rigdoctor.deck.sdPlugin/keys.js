@@ -20,7 +20,7 @@
     main: ["prev", "Previous", "/tarkov/previous"],
     grid: ["next", "Next", "/tarkov/next"],
     globe: ["box", "Items", "/panel/items", "/tarkov/items/clear"],
-    undo: ["book", "Wiki", "/tarkov/wiki"],
+    undo: ["exit", "Extracts", "/tarkov/layer", "/tarkov/wiki"],
   };
 
   /** The key that brings up each page. */
@@ -58,8 +58,8 @@
       if (kind === "route") return serverFace(state.tarkov);
     }
     if (steering(state)) {
-      // The wiki opens over the game, so in a raid it takes a hold.
-      if (kind === "undo") return key("book", state.tarkov.picked && state.tarkov.raid ? "Hold: wiki" : "Wiki", { off: !state.tarkov.picked });
+      // It names what the map shows now. The wiki opens over the game, so it takes a hold.
+      if (kind === "undo" && state.tarkov.quests) return key("book", "Quests");
       if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
@@ -152,7 +152,6 @@
       if (kind === "route") return state.tarkov.raid ? "/panel/raid" : "/panel/history";
     }
     if (steering(state)) {
-      if (kind === "undo" && state.tarkov.raid && heldMs < HOLD_MS) return null;
       if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
     }
     return (heldMs >= HOLD_MS && HOLD[kind]) || PRESS[kind] || null;

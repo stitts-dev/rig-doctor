@@ -53,7 +53,7 @@ interface Tarkov {
     last: { map: string; server: string; scav: boolean; at: string; seconds: number | null; ping: number | null }[];
   };
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
-  view: { map: string | null; quest: string | null; floor: number; zoom: number };
+  view: { map: string | null; quest: string | null; floor: number; zoom: number; quests: boolean };
   /** The ways out of the raid that is on. One the public data lacks has no place. */
   ways: { name: string; who: string; x: number | null; z: number | null }[];
   /** Whether they are the game's own list, and not every one there could be. */
@@ -320,13 +320,24 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
   const floor = ratio ? floorName(map, view.floor) : "";
   text("mapName", floor ? `${map} · ${floor}` : map);
   text("mapTime", raid ? raidClock(raid).time : "");
-  text("mapTitle", quest ?? (goals.length ? "Quests here" : "No quest goals here"));
+
+  // In a raid, its own ways out. Any other map has every one, for either side.
+  const mine = raid?.map === map && open.length > 0;
+  const all = mine ? open : (needs?.exits[map] ?? []);
+  const exits = all
+    .flatMap((e) => (e.x == null || e.z == null ? [] : [{ ...e, x: e.x, z: e.z }]))
+    // A gate for both sides is listed for each. The PMC's is the one to draw.
+    .filter((e, i, all) => !all.some((o, j) => o.name === e.name && Math.hypot(o.x - e.x, o.z - e.z) < 30 && (o.who === e.who ? j < i : e.who === "scav")))
+    // The data has a few that are nowhere near the map.
+    .filter((e) => ratio && place(map, e.x, e.z).every((v) => v > -0.05 && v < 1.05));
 
   // What the numbers stand for: one quest's goals once one is picked, else the quests.
   const names = quest ? [] : [...new Set(goals.map((g) => g.quest))];
-  const numbered = quest
-    ? goals.filter((g) => g.quest === quest).map((g) => ({ words: g.count > 1 ? `${g.count}× ${g.text}` : g.text, spots: g.spots }))
-    : names.map((n) => ({ words: n, spots: goals.filter((g) => g.quest === n).flatMap((g) => g.spots) }));
+  const numbered = !view.quests
+    ? []
+    : quest
+      ? goals.filter((g) => g.quest === quest).map((g) => ({ words: g.count > 1 ? `${g.count}× ${g.text}` : g.text, spots: g.spots }))
+      : names.map((n) => ({ words: n, spots: goals.filter((g) => g.quest === n).flatMap((g) => g.spots) }));
   const marks = numbered.map((n) => n.spots.filter((s) => s.map === map));
 
   const of = `${map}/${quest}`;
@@ -335,14 +346,26 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
 
   // The Zoom key goes from the whole map to a close-up of each mark in turn, then back.
   const spots = marks.flatMap((all, i) => all.map((s) => ({ ...s, i })));
-  const zoomed = view.zoom % (Math.max(1, spots.length) + 1);
-  const at = zoomed ? spots[zoomed - 1] : undefined;
+  const stops = view.quests ? spots : exits;
+  const zoomed = view.zoom % (Math.max(1, stops.length) + 1);
+  const at = zoomed ? stops[zoomed - 1] : undefined;
+  const goal = view.quests && zoomed ? spots[zoomed - 1] : undefined;
   const zoom = zoomed ? CLOSE : 1;
-  const set = at ? Math.floor(at.i / SIDE_ROWS) : Math.floor((Date.now() - sideFrom.at) / 1000 / ROWS_S) % sets;
+  const set = goal ? Math.floor(goal.i / SIDE_ROWS) : Math.floor((Date.now() - sideFrom.at) / 1000 / ROWS_S) % sets;
   const from = set * SIDE_ROWS;
-  const key = JSON.stringify([map, floor, quest, zoomed, from, raid?.map === map && [open, listed], numbered, !!needs]);
+  const key = JSON.stringify([map, floor, quest, zoomed, from, raid?.map === map && [open, listed], numbered, !!needs, view.quests]);
   if (key === drawnMarks) return;
   drawnMarks = key;
+
+  const lost = all.filter((e) => e.x == null).map((e) => e.name);
+  if (view.quests) {
+    text("mapTitle", quest ?? (goals.length ? "Quests here" : "No quest goals here"));
+    text("mapWays", "");
+  } else {
+    text("mapTitle", !mine ? "Extracts" : `${listed ? "Your" : "Possible"} ${raid.scav ? "Scav " : ""}extracts`);
+    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "To see only yours, press O twice, then hold Zoom." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
+  }
+  $("mapWays").hidden = !$("mapWays").textContent;
 
   $("mapGoals").replaceChildren(
     ...numbered.slice(from, from + SIDE_ROWS).map((n, i) => {
@@ -354,7 +377,7 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
       b.classList.toggle("none", !marks[from + i].length);
       span.textContent = n.words;
       li.append(b, span);
-      li.classList.toggle("at", at?.i === from + i);
+      li.classList.toggle("at", goal?.i === from + i);
       return li;
     }),
   );
@@ -381,22 +404,12 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
     el.textContent = words;
     return el;
   };
-  // In a raid, its own ways out. Any other map has every one, for either side.
-  const mine = raid?.map === map && open.length > 0;
-  const all = mine ? open : (needs?.exits[map] ?? []);
-  const lost = all.filter((e) => e.x == null).map((e) => e.name);
-  text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "Every extract you could have. For yours: O twice, then hold Zoom." : `Your ${raid.scav ? "Scav " : ""}extracts, from the game's list.${lost.length ? ` Not on the map: ${lost.join(", ")}.` : ""}`);
-  const exits = all
-    .flatMap((e) => (e.x == null || e.z == null ? [] : [{ ...e, x: e.x, z: e.z }]))
-    // A gate for both sides is listed for each. The PMC's is the one to draw.
-    .filter((e, i, all) => !all.some((o, j) => o.name === e.name && Math.hypot(o.x - e.x, o.z - e.z) < 30 && (o.who === e.who ? j < i : e.who === "scav")))
-    // The data has a few that are nowhere near the map.
-    .filter((e) => place(map, e.x, e.z).every((v) => v > -0.05 && v < 1.05));
   const ways = exits.map((e) => {
     // A Scav's exit is only marked as one where the other kind is there too.
     const el = put(`exit ${e.who === "scav" && raid?.scav && mine ? "" : e.who}`, e.x, e.z, "");
     const name = Object.assign(document.createElement("span"), { textContent: e.name.replace(/^Transit to /, "To ") });
-    el.append(name);
+    // Under the quests a way out is only a mark.
+    if (!view.quests) el.append(name);
     const [u, v] = place(map, e.x, e.z);
     const at = { x: left + u * w, y: top + v * h };
     if (!zoomed) {
@@ -409,10 +422,10 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
   });
   $("mapMarks").replaceChildren(
     ...ways.map((e) => e.el),
-    ...spots.map((s) => put(s === at ? "goal at" : "goal", s.x, s.z, String(s.i + 1))),
+    ...spots.map((s) => put(s === goal ? "goal at" : "goal", s.x, s.z, String(s.i + 1))),
   );
 
-  setNames(
+  if (!view.quests) setNames(
     ways,
     spots.map((s): Box => {
       const [u, v] = place(map, s.x, s.z);

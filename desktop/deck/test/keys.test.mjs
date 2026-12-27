@@ -162,11 +162,10 @@ test("tarkov", () => {
   assert.equal(action("grid", 900, on({})), "/tarkov/next", "no hold of its own");
   assert.equal(action("split", 0, on({})), "/tarkov/zoom");
   assert.equal(action("split", 600, on({})), "/tarkov/extracts");
-  assert.deepEqual(look("undo", on({ raid: null, picked: false })), ["book", "Wiki", false, true]);
-  assert.equal(look("undo", on({ raid, picked: true }))[1], "Hold: wiki");
-  assert.equal(action("undo", 0, on({ raid, picked: true })), null, "it would cover the raid");
+  assert.deepEqual(look("undo", on({ raid, quests: false })), ["exit", "Extracts", false, false]);
+  assert.deepEqual(look("undo", on({ raid, quests: true })), ["book", "Quests", false, false]);
+  assert.equal(action("undo", 0, on({ raid, picked: true })), "/tarkov/layer");
   assert.equal(action("undo", 600, on({ raid, picked: true })), "/tarkov/wiki");
-  assert.equal(action("undo", 0, on({ raid: null, picked: true })), "/tarkov/wiki");
   assert.equal(action("match", 0, on({})), "/panel/quests");
   assert.equal(action("route", 600, on({ raid })), "/panel/raid");
   assert.equal(action("route", 0, on({ raid: null })), "/panel/history");

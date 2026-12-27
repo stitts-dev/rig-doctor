@@ -323,7 +323,7 @@ impl Host for App {
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
-        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "found": t.found, "news": t.news.fresh })));
+        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "quests": t.view.quests, "found": t.found, "news": t.news.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -348,6 +348,7 @@ impl Host for App {
             "/tarkov/map" => self.steer(Key::Map),
             "/tarkov/map/other" => self.steer(Key::OtherMap),
             "/tarkov/zoom" => self.steer(Key::Zoom),
+            "/tarkov/layer" => self.steer(Key::Layer),
             "/tarkov/extracts" => match self.app.state::<Arc<crate::tarkov::Watch>>().read_extracts() {
                 Ok(true) => self.hold_tarkov(Page::Map),
                 Ok(false) => Err("The list isn't up. Press O twice first.".into()),

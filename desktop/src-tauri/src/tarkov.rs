@@ -977,6 +977,8 @@ pub struct View {
     /// there are of each.
     pub floor: usize,
     pub zoom: usize,
+    /// Whether the map shows the quests' goals. Otherwise it shows the ways out.
+    pub quests: bool,
 }
 
 /// A deck key that steers the map and quest pages.
@@ -985,6 +987,8 @@ pub enum Key {
     Map,
     OtherMap,
     Zoom,
+    /// Between the ways out and the quests.
+    Layer,
     Next,
     Previous,
 }
@@ -1037,6 +1041,9 @@ impl Tarkov {
                 return Some((v, Page::Map));
             }
             Key::Zoom => v.zoom += 1,
+            // From another page it brings the map up as it was left.
+            Key::Layer if page == Page::Map => (v.quests, v.zoom) = (!v.quests, 0),
+            Key::Layer => {}
             Key::Next | Key::Previous => {
                 let mut all = self.quests_on(&map);
                 if page != Page::Map {
@@ -1048,7 +1055,7 @@ impl Tarkov {
                     }
                 }
                 v.quest = Some(step(&all, v.quest.as_ref(), if key == Key::Next { 1 } else { -1 })?);
-                (v.map, v.zoom) = (Some(map), 0);
+                (v.map, v.zoom, v.quests) = (Some(map), 0, true);
                 return Some((v, if page == Page::Map { Page::Map } else { Page::Quest }));
             }
         }
@@ -1550,10 +1557,17 @@ mod tests {
         assert_eq!((view().map.as_deref(), view().floor), (Some("Woods"), 0), "a map with a quest comes first");
         w.press(Key::Map, Page::Map).unwrap();
         assert_eq!(view().floor, 1, "again is the next floor");
+        w.press(Key::Layer, Page::Net).unwrap();
+        assert!(!view().quests, "it brings the map up first, with the ways out");
+        w.press(Key::Layer, Page::Map).unwrap();
+        assert!(view().quests);
+        w.press(Key::Layer, Page::Map).unwrap();
+        assert!(!view().quests);
         w.press(Key::OtherMap, Page::Map).unwrap();
         assert_eq!((view().map.as_deref(), view().floor), (Some("Interchange"), 0));
         assert_eq!(w.press(Key::Next, Page::Map), Ok(Page::Map));
         assert_eq!(view().quest.as_deref(), Some("First"), "the one on this map");
+        assert!(view().quests, "picking a quest shows the quests");
         assert_eq!(w.press(Key::Next, Page::Quest), Ok(Page::Quest));
         assert_eq!(view().quest.as_deref(), Some("Third"));
         w.press(Key::Previous, Page::Quest).unwrap();
@@ -1561,6 +1575,7 @@ mod tests {
         let raid = raid_on(MAPS.iter().find(|m| m.name == "Woods"), "", None, false);
         put(Some(raid.clone()), n);
         assert_eq!((view().map.as_deref(), view().quest.as_deref()), (Some("Woods"), Some("First")), "a raid brings its map");
+        assert!(!view().quests, "and the ways out of it");
         w.press(Key::OtherMap, Page::Map).unwrap();
         put(Some(raid), needs(&a_book(), &changes(&[("q3", Quest::Started)])));
         assert_eq!((view().map.as_deref(), view().quest), (Some("Interchange"), None), "the pick stays, the finished quest goes");
