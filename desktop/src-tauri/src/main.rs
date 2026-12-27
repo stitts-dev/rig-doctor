@@ -11,5 +11,10 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--relay") {
         std::process::exit(rig_doctor_globe_lib::relay::cli(&args[i + 1..]));
     }
+    // The windowless copy that starts the app again if it closes without being asked to.
+    #[cfg(windows)]
+    if let Some(i) = args.iter().position(|a| a == rig_doctor_globe_lib::watch::FLAG) {
+        std::process::exit(rig_doctor_globe_lib::watch::cli(&args[i + 1..]));
+    }
     rig_doctor_globe_lib::run()
 }
