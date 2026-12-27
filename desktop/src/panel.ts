@@ -7,6 +7,8 @@
 // going down or a game crashing takes the screen by itself.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { type Chat, renderChat } from "./chat";
+import { type Coach, coachHas, renderCoach } from "./coach";
 import { floorName, floorPicture, icon, photo, place, shape } from "./tarkov-map";
 
 interface Line {
@@ -97,6 +99,9 @@ interface Snapshot {
   ingame: InGame | null;
   /** Set while Escape from Tarkov runs. */
   tarkov: Tarkov | null;
+  /** Set while League runs and Voxren's companion answers. */
+  coach: Coach | null;
+  chat: Chat;
   crash: Crash | null;
   /** When, the GPU's watts and the CPU's, oldest first. Only while the power page is up. */
   /** The chart Claude picked. Its numbers were worked out by the app (src-tauri/src/visual.rs). */
@@ -109,9 +114,10 @@ interface Snapshot {
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power" | "visual";
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power" | "visual" | "call" | "plan" | "matchup" | "chat";
 const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
-const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", "visual", ...TARKOV_PAGES];
+const COACH_PAGES: Page[] = ["call", "plan", "matchup"];
+const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", "visual", "chat", ...COACH_PAGES, ...TARKOV_PAGES];
 
 /** The one page each scene shows. It stays until the scene changes or a deck key asks for another. */
 const HOME: Record<Snapshot["scene"], Page> = { desk: "clock", away: "clock", afk: "clock", game: "net", raid: "map", lobby: "quests" };
@@ -175,7 +181,9 @@ function pick(snap: Snapshot): Page {
   if (snap.scene === "afk") return "clock";
   if (!snap.line.online) return "net";
   // Tarkov can close while a deck key holds one of its pages.
-  if (snap.hold && (snap.tarkov || !TARKOV_PAGES.includes(snap.hold))) return snap.hold;
+  // So can League, or the coach may have nothing on that page now.
+  if (snap.hold && (snap.tarkov || !TARKOV_PAGES.includes(snap.hold)) && (!COACH_PAGES.includes(snap.hold) || coachHas(snap.coach, snap.hold))) return snap.hold;
+  if (snap.scene === "game" && snap.league && snap.coach?.home) return snap.coach.home;
   const home = HOME[snap.scene];
   return home === "map" && !shape(snap.tarkov?.raid?.map ?? "") ? "raid" : home;
 }
@@ -750,6 +758,8 @@ function render(snap: Snapshot): void {
   // Header and footer: what the panel is reacting to.
   text("ctx", shown === "clock" ? dateLine() : snap.scene === "desk" ? (snap.focus ?? "Desktop") : (snap.tarkov && snap.scene !== "game" ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
   if (snap.tarkov) renderTarkov(snap.tarkov, snap);
+  if (snap.coach) renderCoach(snap.coach);
+  if (shown === "chat") renderChat(snap.chat);
   if (snap.crash) renderCrash(snap.crash);
   if (snap.power) renderPower(snap.power);
   renderVisual(snap.visual);

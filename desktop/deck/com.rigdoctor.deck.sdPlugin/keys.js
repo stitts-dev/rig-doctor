@@ -23,11 +23,25 @@
     undo: ["exit", "Extracts", "/tarkov/layer", "/tarkov/wiki"],
   };
 
+  /** What they become in League while Voxren's coach answers. */
+  const COACH = {
+    work: ["views", "View", "/coach/view"],
+    main: ["prev", "Previous", "/coach/previous"],
+    grid: ["next", "Next", "/coach/next"],
+    globe: ["coach", "Coach", "/coach/toggle"],
+    split: ["camera", "New chat", "/chat/new"],
+    // The hold opens a window over the game, to write in.
+    undo: ["chat", "Last chat", "/panel/chat", "/chat/open"],
+  };
+
   /** The key that brings up each page. */
-  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe" };
+  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe", call: "match", plan: "work", matchup: "work", chat: "undo" };
 
   /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
   const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
+
+  /** Whether those keys are the coach's now. */
+  const coaching = (state) => !!state?.coach?.front;
 
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -62,6 +76,14 @@
       if (kind === "undo" && state.tarkov.quests) return key("book", "Quests");
       if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
+    }
+    if (coaching(state)) {
+      const { on, any } = state.coach;
+      if (kind === "globe") return key("coach", on ? "Coach on" : "Coach off", { off: !on });
+      const { busy, any: chatted, ready } = state.chat ?? {};
+      if (kind === "split") return key("camera", busy ? "Thinking" : "New chat");
+      if (kind === "undo") return ready && state.panel?.page !== "chat" ? key("chat", "Answer", { alert: true }) : key("chat", "Last chat", { off: !chatted });
+      if (COACH[kind]) return key(COACH[kind][0], COACH[kind][1], { off: !any });
     }
     switch (kind) {
       // The mini screen shows the numbers. These keys only bring up its pages, and speak up when
@@ -109,7 +131,7 @@
         if (!m) return key("trophy", state ? "No match" : DASH, { off: true });
         const s = Math.floor(m.seconds);
         // The first minute has too few minions for a rate to mean anything.
-        return { lines: [clock(s), `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`], alert: false };
+        return { lines: [clock(s), `${m.kills}/${m.deaths}/${m.assists}`, s < 60 ? "" : `${((m.cs * 60) / s).toFixed(1)} cs/min`], alert: !!state.coach?.fresh && coaching(state) };
       }
       case "globe": {
         const g = state?.globe;
@@ -134,7 +156,7 @@
    */
   function shown(kind, state, local) {
     const f = face(kind, state, local);
-    const mine = KEY_OF[state?.panel?.page] === kind && (steering(state) || (kind !== "work" && kind !== "globe"));
+    const mine = KEY_OF[state?.panel?.page] === kind && (steering(state) || coaching(state) || (kind !== "work" && kind !== "globe"));
     const afk = state?.panel?.scene === "afk";
     return { ...f, off: !!f.off || (afk && !f.alert), on: mine && !afk };
   }
@@ -153,6 +175,10 @@
     }
     if (steering(state)) {
       if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
+    }
+    if (coaching(state)) {
+      if (kind === "match" && state.coach.any) return heldMs >= HOLD_MS ? PRESS.match : "/panel/call";
+      if (COACH[kind]) return (heldMs >= HOLD_MS && COACH[kind][3]) || COACH[kind][2];
     }
     return (heldMs >= HOLD_MS && HOLD[kind]) || PRESS[kind] || null;
   }

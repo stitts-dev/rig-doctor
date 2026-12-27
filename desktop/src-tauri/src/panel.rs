@@ -115,6 +115,10 @@ pub struct Snapshot {
     pub ingame: Option<InGame>,
     /// Set while Escape from Tarkov runs, in front or not.
     pub tarkov: Option<crate::tarkov::Tarkov>,
+    /// Set while League runs and Voxren's companion answers.
+    pub coach: Option<crate::coach::Coach>,
+    /// The last screenshot chat. Its pictures are sent only while its page is up.
+    pub chat: crate::chat::Chat,
     /// The last time a game crashed while the app ran.
     pub crash: Option<crate::crash::Crash>,
     /// The last half hour, oldest first. Sent only while the power page is up.
@@ -183,20 +187,34 @@ pub enum Page {
     Crash,
     Power,
     Visual,
+    Call,
+    Plan,
+    Matchup,
+    Chat,
 }
 
 impl Page {
+    /// Whether the page is Voxren's coaching.
+    pub fn coach(self) -> bool {
+        matches!(self, Page::Call | Page::Plan | Page::Matchup)
+    }
+
     /// Whether the page exists only while Tarkov runs.
     pub fn tarkov(self) -> bool {
         matches!(self, Page::Raid | Page::Quests | Page::Items | Page::Map | Page::Quest | Page::History)
     }
 
-    pub fn next(self, tarkov: bool) -> Page {
+    /// `coach`: what the coach has to show, if anything.
+    pub fn next(self, tarkov: bool, coach: Option<&crate::coach::Coach>) -> Page {
+        const COACH: [Page; 3] = [Page::Call, Page::Plan, Page::Matchup];
+        let from = COACH.iter().position(|p| *p == self).map_or(0, |i| i + 1);
+        let next = COACH[from..].iter().copied().find(|p| coach.is_some_and(|c| c.has(*p)));
         match self {
             Page::Clock => Page::Net,
             Page::Net => Page::Sys,
             Page::Sys => Page::Power,
             Page::Power if tarkov => Page::Raid,
+            Page::Power | Page::Call | Page::Plan => next.unwrap_or_default(),
             Page::Raid if tarkov => Page::Map,
             Page::Map | Page::Quest if tarkov => Page::Quests,
             Page::Quests if tarkov => Page::Items,
@@ -206,10 +224,10 @@ impl Page {
     }
 
     /// The page `next` would have come from. A page outside the round goes back to the clock.
-    pub fn previous(self, tarkov: bool) -> Page {
+    pub fn previous(self, tarkov: bool, coach: Option<&crate::coach::Coach>) -> Page {
         let mut page = Page::Clock;
         loop {
-            match page.next(tarkov) {
+            match page.next(tarkov, coach) {
                 next if next == self => return page,
                 Page::Clock => return Page::Clock,
                 next => page = next,
@@ -237,6 +255,7 @@ pub struct Panel {
     pub crash: Mutex<Option<crate::crash::Crash>>,
     pub power: Mutex<VecDeque<Watts>>,
     pub visual: Mutex<crate::visual::Visual>,
+    pub chat: Mutex<crate::chat::Chat>,
 }
 
 // ---------- pure parts ----------
@@ -471,6 +490,7 @@ pub fn read(panel: &Panel) -> Result<Snapshot, String> {
     let in_game = *panel.hold_in_game.lock().map_err(|e| e.to_string())?;
     snap.hold = panel.hold.lock().map_err(|e| e.to_string())?.filter(|_| in_game == (snap.mode == "game"));
     snap.visual = panel.visual.lock().map_err(|e| e.to_string())?.clone();
+    snap.chat = panel.chat.lock().map_err(|e| e.to_string())?.clone();
     let pressed = panel.pressed.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_secs());
     snap.idle_s = input_idle_s().min(pressed);
     snap.crash = panel.crash.lock().map_err(|e| e.to_string())?.clone();
@@ -485,11 +505,21 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
         *panel.shown.lock().map_err(|e| e.to_string())? = page;
         let mut visual = panel.visual.lock().map_err(|e| e.to_string())?;
         visual.seen |= page == Page::Visual && !visual.busy;
+        let mut chat = panel.chat.lock().map_err(|e| e.to_string())?;
+        chat.seen |= page == Page::Chat && !chat.busy;
     }
     let mut snap = read(&panel)?;
     snap.tarkov = app.state::<Arc<crate::tarkov::Watch>>().now();
+    let coach = app.state::<Arc<crate::coach::Watch>>();
+    if shown == Some(Page::Call) {
+        coach.looked();
+    }
+    snap.coach = coach.now();
     if [shown, snap.hold].contains(&Some(Page::Power)) {
         snap.power = Some(panel.power.lock().map_err(|e| e.to_string())?.iter().copied().collect());
+    }
+    if ![shown, snap.hold].contains(&Some(Page::Chat)) {
+        snap.chat.shots.clear();
     }
     snap.scene = scene_of(&snap, snap.tarkov.as_ref().map(|t| t.raid.is_some()));
     if snap.mode == "game" && snap.league {
@@ -1082,6 +1112,8 @@ mod win {
                 up_mbps: round1(up as f64 * 8.0 / 1e6 / secs),
                 ingame: None,
                 tarkov: None,
+                coach: None,
+                chat: Default::default(),
                 crash: None,
                 power: None,
                 visual: Default::default(),
@@ -1104,17 +1136,17 @@ mod tests {
 
     #[test]
     fn page_next_cycles() {
-        let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov); p }).take(n).collect::<Vec<_>>();
+        let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov, None); p }).take(n).collect::<Vec<_>>();
         assert_eq!(from(Page::Clock, false, 4), [Page::Net, Page::Sys, Page::Power, Page::Clock]);
         assert_eq!(from(Page::Clock, true, 9), [Page::Net, Page::Sys, Page::Power, Page::Raid, Page::Map, Page::Quests, Page::Items, Page::History, Page::Clock]);
-        assert_eq!(Page::Quests.next(false), Page::Clock, "the game closed while its page was up");
+        assert_eq!(Page::Quests.next(false, None), Page::Clock, "the game closed while its page was up");
         for tarkov in [false, true] {
             for page in from(Page::Clock, tarkov, 9) {
-                assert_eq!(page.next(tarkov).previous(tarkov), page);
+                assert_eq!(page.next(tarkov, None).previous(tarkov, None), page);
             }
         }
         for page in [Page::Crash, Page::Quest] {
-            assert_eq!(page.previous(true), Page::Clock);
+            assert_eq!(page.previous(true, None), Page::Clock);
         }
     }
 

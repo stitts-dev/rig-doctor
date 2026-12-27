@@ -777,7 +777,7 @@ fn fresh(file: &Path) -> bool {
 }
 
 /// One file from the site, or None. Asked for packed: the map data is a tenth of its size that way.
-async fn fetch(client: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+pub(crate) async fn fetch(client: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
     let r = client.get(url).header("Accept-Encoding", "gzip").send().await.ok()?.error_for_status().ok()?;
     let packed = r.headers().get("content-encoding").is_some_and(|e| e == "gzip");
     let body = r.bytes().await.ok()?;
@@ -789,7 +789,7 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn client() -> Option<reqwest::Client> {
+pub(crate) fn client() -> Option<reqwest::Client> {
     reqwest::Client::builder().timeout(Duration::from_secs(60)).build().ok()
 }
 
