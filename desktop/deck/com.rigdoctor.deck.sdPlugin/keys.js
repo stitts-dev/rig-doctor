@@ -23,6 +23,12 @@
     undo: ["book", "Wiki", "/tarkov/wiki"],
   };
 
+  /** The key that brings up each page. */
+  const KEY_OF = { net: "ping", sys: "hw", crash: "hw", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe" };
+
+  /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
+  const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
+
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   /** The Match key in Tarkov: the map, and the time left. A Scav's raid was already running. */
@@ -48,9 +54,11 @@
    * Claude session you already know about began to wait.
    */
   function face(kind, state, local = {}) {
-    if (state?.tarkov) {
+    if (state?.tarkov && state.panel?.scene !== "game") {
       if (kind === "match") return raidFace(state.tarkov);
       if (kind === "route") return serverFace(state.tarkov);
+    }
+    if (steering(state)) {
       // The wiki opens over the game, so in a raid it takes a hold.
       if (kind === "undo") return key("book", state.tarkov.picked && state.tarkov.raid ? "Hold: wiki" : "Wiki", { off: !state.tarkov.picked });
       if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
@@ -128,6 +136,17 @@
     }
   }
 
+  /**
+   * A key as it is drawn: `on` marks the one whose page is on the mini screen, and with nobody there
+   * every key goes grey with the screen, except one with news.
+   */
+  function shown(kind, state, local) {
+    const f = face(kind, state, local);
+    const mine = KEY_OF[state?.panel?.page] === kind && (steering(state) || (kind !== "work" && kind !== "globe"));
+    const afk = state?.panel?.scene === "afk";
+    return { ...f, off: !!f.off || (afk && !f.alert), on: mine && !afk };
+  }
+
   const PRESS = {
     claude: "/claude", ping: "/panel/net", hw: "/panel/sys", panel: "/panel/next", route: "/check", mic: "/mic", work: "/work", clip: "/clip",
     match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo",
@@ -136,9 +155,11 @@
 
   /** The request a press makes, or null. */
   function action(kind, heldMs, state) {
-    if (state?.tarkov) {
+    if (state?.tarkov && state.panel?.scene !== "game") {
       if (kind === "match") return "/panel/quests";
       if (kind === "route") return state.tarkov.raid ? "/panel/raid" : "/panel/history";
+    }
+    if (steering(state)) {
       if (kind === "undo" && state.tarkov.raid && heldMs < HOLD_MS) return null;
       if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
     }
@@ -148,5 +169,5 @@
   /** Whether a key does the same however long it is pressed, so it needn't wait to be let go. */
   const instant = (kind, state) => action(kind, 0, state) === action(kind, HOLD_MS, state);
 
-  globalThis.Keys = { face, action, instant };
+  globalThis.Keys = { face, shown, action, instant };
 })();

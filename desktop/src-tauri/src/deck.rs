@@ -64,8 +64,7 @@ fn fresh(snap: &Snapshot) -> bool {
     snap.age_ms <= STALE_MS
 }
 
-/// The page after the one asked for last. The panel says what it shows only once a second, so a
-/// quick second press steps on from the held page, not from what is still on screen.
+/// The page after the one asked for last, which can be ahead of what is still on screen.
 fn next_page(hold: Option<Page>, shown: Page, tarkov: bool) -> Page {
     hold.unwrap_or(shown).next(tarkov)
 }
@@ -111,7 +110,7 @@ pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&Ma
             "crashed": snap.crash.as_ref().is_some_and(|c| !c.seen),
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
-        "panel": fresh(snap).then(|| json!({ "page": snap.hold.unwrap_or(shown), "held": snap.hold.is_some() })),
+        "panel": fresh(snap).then(|| json!({ "page": shown, "held": snap.hold.is_some(), "scene": snap.scene })),
         "claude": { "waiting": claude.waiting, "working": claude.working, "since": claude.since },
         // A relay's saved name can be anything, so only which kind of path won is passed on.
         "route": race.map(|r| json!({
@@ -250,6 +249,12 @@ impl App {
         let panel = self.app.state::<Arc<Panel>>();
         let page = pick(&panel)?;
         *panel.hold.lock().map_err(|e| e.to_string())? = page;
+        *panel.hold_in_game.lock().map_err(|e| e.to_string())? = crate::panel::read(&panel)?.mode == "game";
+        *panel.pressed.lock().map_err(|e| e.to_string())? = Some(Instant::now());
+        if let Some(page) = page {
+            // The key that was pressed lights now. The mini screen corrects this if it shows another.
+            *panel.shown.lock().map_err(|e| e.to_string())? = page;
+        }
         if let Some(c) = panel.crash.lock().map_err(|e| e.to_string())?.as_mut() {
             c.pinned = false;
             c.seen |= page == Some(Page::Crash);
@@ -271,7 +276,7 @@ impl App {
     /// A key for Tarkov's map and quest pages, acting on the page that is up.
     fn steer(&self, key: Key) -> Result<Value, String> {
         let panel = self.app.state::<Arc<Panel>>();
-        let held = *panel.hold.lock().map_err(|e| e.to_string())?;
+        let held = crate::panel::read(&panel)?.hold;
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
         let page = self.app.state::<Arc<crate::tarkov::Watch>>().press(key, held.unwrap_or(shown))?;
         self.hold(|_| Ok(Some(page)))
@@ -319,7 +324,9 @@ fn open_claude() -> Result<Value, String> {
 impl Host for App {
     fn state(&self) -> Result<Value, String> {
         let panel = self.app.state::<Arc<Panel>>();
-        let snap = crate::panel::read(&panel)?;
+        let mut snap = crate::panel::read(&panel)?;
+        let tarkov = self.tarkov();
+        snap.scene = crate::panel::scene_of(&snap, tarkov.as_ref().map(|t| t.raid.is_some()));
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
         let agents = cached(&self.agents, AGENTS_EVERY, || sessions_of(&crate::home::agents(false)))?;
         let race = cached(&self.race, RACE_EVERY, || {
@@ -332,7 +339,7 @@ impl Host for App {
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
-        state["tarkov"] = json!(self.tarkov().map(|t| json!({ "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "found": t.found, "news": t.news.fresh })));
+        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "found": t.found, "news": t.news.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -341,7 +348,7 @@ impl Host for App {
         Some(match path {
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
             "/panel/sys" => self.hold(|p| {
-                let held = *p.hold.lock().map_err(|e| e.to_string())?;
+                let held = crate::panel::read(p)?.hold;
                 Ok(Some(hardware_page(held, p.crash.lock().map_err(|e| e.to_string())?.as_ref())))
             }),
             "/panel/raid" => self.hold_tarkov(Page::Raid),
@@ -356,7 +363,7 @@ impl Host for App {
             "/tarkov/previous" => self.steer(Key::Previous),
             "/tarkov/wiki" => self.wiki(),
             "/panel/next" => self.hold(|p| {
-                let held = *p.hold.lock().map_err(|e| e.to_string())?;
+                let held = crate::panel::read(p)?.hold;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
                 Ok(Some(next_page(held, shown, self.tarkov().is_some())))
             }),
@@ -530,7 +537,7 @@ mod tests {
         let first = next_page(None, Page::Clock, false);
         assert_eq!((first, next_page(Some(first), Page::Clock, false)), (Page::Net, Page::Sys));
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
-        assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
+        assert_eq!(v["panel"], json!({ "page": "clock", "held": true, "scene": "desk" }), "the page on screen, whatever is held");
     }
 
     #[test]

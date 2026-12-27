@@ -107,6 +107,35 @@ test("only a key with a hold waits to be let go", () => {
   for (const kind of ["work", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);
 });
 
+test("the key of the page on the mini screen is marked", () => {
+  const { shown } = Keys;
+  const at = (page, more = {}) => ({ ...state, ...more, panel: { page, held: false, scene: "raid" } });
+  const marked = (s) => KINDS.filter((k) => shown(k, s).on);
+  const tarkov = { raid: { map: "Woods", since: null }, picked: false, front: true };
+  assert.deepEqual(marked(at("net")), ["ping"]);
+  assert.deepEqual(marked(at("crash")), ["hw"]);
+  assert.deepEqual(marked(at("clock")), []);
+  for (const [page, kind] of [["map", "work"], ["quests", "match"], ["items", "globe"], ["raid", "route"]]) assert.deepEqual(marked(at(page, { tarkov })), [kind]);
+  assert.deepEqual(marked(null ?? {}), []);
+});
+
+test("tabbed out of Tarkov the window keys do their own jobs, and the raid stays", () => {
+  const away = { ...state, panel: { page: "clock", held: false, scene: "away" }, tarkov: { raid: { map: "Woods", since: null }, front: false } };
+  assert.equal(face("split", away).text, "Split");
+  assert.equal(action("grid", 0, away), "/arrange/grid");
+  assert.equal(action("undo", 0, away), "/arrange/undo");
+  assert.equal(face("match", away).lines[0], "Woods");
+  const league = { ...away, panel: { scene: "game" }, match: { seconds: 60, kills: 1, deaths: 0, assists: 0, cs: 5 } };
+  assert.equal(face("match", league).lines[0], "1:00", "another game in front has its own match");
+});
+
+test("with nobody there the keys go grey, but not news", () => {
+  const { shown } = Keys;
+  const afk = { ...state, panel: { page: "clock", held: false, scene: "afk" } };
+  for (const kind of KINDS) assert.ok(shown(kind, afk).off, kind);
+  assert.ok(!shown("hw", { ...afk, hw: { crashed: true } }).off);
+});
+
 test("tarkov", () => {
   const ago = (min) => new Date(Date.now() - min * 60_000 - 500).toISOString();
   const raid = { map: "Lighthouse", minutes: 40, server: "Toronto", scav: false, since: ago(12) };

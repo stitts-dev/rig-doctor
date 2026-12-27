@@ -2,8 +2,9 @@
 // numbers when a game has focus. Every number comes from `panel_snapshot`, measured on this
 // machine; a number that can't be read shows as a dash, never as a guess.
 //
-// The display has no touch, so nothing here waits for input: pages change by themselves, and a
-// problem (the line going down, the GPU running hot, a game crashing) brings its own page to the front.
+// The display has no touch, so nothing here waits for input: each scene (a raid, the desktop,
+// nobody there) has one page that stays up, the deck's keys bring up the others, and only the line
+// going down or a game crashing takes the screen by itself.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { floorName, floorPicture, icon, photo, place, shape } from "./tarkov-map";
@@ -83,37 +84,31 @@ interface Snapshot {
   /** Set while Escape from Tarkov runs. */
   tarkov: Tarkov | null;
   crash: Crash | null;
-  /** The page a deck key is holding, or null while pages change by themselves. */
+  /** The page a deck key is holding, or null while the scene picks it. */
   hold: Page | null;
+  /** What is going on: see `Scene` in src-tauri/src/panel.rs. The deck goes by it too. */
+  scene: "desk" | "game" | "raid" | "lobby" | "away" | "afk";
   age_ms: number;
 }
 
 type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash";
 const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
 const PAGES: Page[] = ["clock", "net", "sys", "crash", ...TARKOV_PAGES];
-type Mode = Snapshot["mode"] | "raid" | "hideout";
 
-/** Pages each mode moves through, with how long each stays up, in seconds. */
-const ROTATION: Record<Mode, [Page, number][]> = {
-  idle: [["clock", 40], ["sys", 10], ["net", 10]],
-  game: [["net", 20], ["sys", 10]],
-  // Tarkov, in a raid and between raids.
-  raid: [["raid", 15], ["map", 20], ["quests", 24], ["items", 16]],
-  hideout: [["quests", 24], ["items", 16], ["history", 12], ["net", 8], ["sys", 8]],
-};
+/** The one page each scene shows. It stays until the scene changes or a deck key asks for another. */
+const HOME: Record<Snapshot["scene"], Page> = { desk: "clock", away: "clock", afk: "clock", game: "net", raid: "map", lobby: "quests" };
 /** Numbers older than this are shown as stale. The sampler writes once a second. */
 const STALE_MS = 5000;
-/** GPU temperature that brings the hardware page forward. */
+/** GPU temperature that is called hot. The deck draws the same line (src-tauri/src/deck.rs). */
 const GPU_HOT_C = 85;
 /** How long a crash stays up by itself. */
 const CRASH_MS = 180_000;
 /** Rows of a long list that fit at once, and how long each set of them stays up, in seconds. */
 const ROWS = 3;
-const ROWS_S = 8;
+const ROWS_S = 12;
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T;
 const stage = $("stage");
-const dots = $("dots");
 const DASH = "–";
 
 // ---------- layout ----------
@@ -148,39 +143,23 @@ function dateLine(): string {
 
 // ---------- pages ----------
 
-let mode: Mode = "idle";
-let step = 0;
-let stepStarted = Date.now();
 let shown: Page = "clock";
 
-function show(page: Page, pages: Page[]): void {
+function show(page: Page): void {
   shown = page;
   stage.dataset.page = page;
   for (const p of PAGES) $(`page-${p}`).setAttribute("aria-hidden", String(p !== page));
-  if (dots.childElementCount !== pages.length) dots.replaceChildren(...pages.map(() => document.createElement("i")));
-  [...dots.children].forEach((d, i) => d.classList.toggle("on", pages[i] === page));
 }
 
-/** Picks the page to show now: a problem's page first, then one held from the deck, else the mode's rotation. */
-function advance(snap: Snapshot | null): void {
-  const next: Mode = snap?.tarkov ? (snap.tarkov.raid ? "raid" : "hideout") : (snap?.mode ?? "idle");
-  if (next !== mode) {
-    mode = next;
-    step = 0;
-    stepStarted = Date.now();
-  }
-  const rotation = ROTATION[mode].filter(([p]) => p !== "map" || shape(snap?.tarkov?.raid?.map ?? ""));
-  step %= rotation.length;
-  if (Date.now() - stepStarted >= rotation[step][1] * 1000) {
-    step = (step + 1) % rotation.length;
-    stepStarted = Date.now();
-  }
-  const pages = rotation.map(([p]) => p);
-  const crash = snap?.crash?.pinned && Date.now() - Date.parse(snap.crash.at) < CRASH_MS;
-  const pinned: Page | null = crash ? "crash" : snap && !snap.line.online ? "net" : snap?.gpu && snap.gpu.temp_c >= GPU_HOT_C ? "sys" : null;
+/** Picks the page to show now: a crash, nobody there, the line down, one held from the deck, else the scene's own. */
+function pick(snap: Snapshot): Page {
+  if (snap.crash?.pinned && Date.now() - Date.parse(snap.crash.at) < CRASH_MS) return "crash";
+  if (snap.scene === "afk") return "clock";
+  if (!snap.line.online) return "net";
   // Tarkov can close while a deck key holds one of its pages.
-  const hold = snap?.hold && (snap.tarkov || !TARKOV_PAGES.includes(snap.hold)) ? snap.hold : null;
-  show(pinned ?? hold ?? rotation[step][0], pages);
+  if (snap.hold && (snap.tarkov || !TARKOV_PAGES.includes(snap.hold))) return snap.hold;
+  const home = HOME[snap.scene];
+  return home === "map" && !shape(snap.tarkov?.raid?.map ?? "") ? "raid" : home;
 }
 
 // ---------- rendering ----------
@@ -587,10 +566,9 @@ function renderCrash(c: Crash): void {
 
 function render(snap: Snapshot): void {
   const { line, gpu, ingame } = snap;
-  const idle = snap.mode === "idle" && !snap.tarkov;
 
   // Header and footer: what the panel is reacting to.
-  text("ctx", idle ? (shown === "clock" ? dateLine() : (snap.focus ?? "Desktop")) : (snap.tarkov ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
+  text("ctx", shown === "clock" ? dateLine() : snap.scene === "desk" ? (snap.focus ?? "Desktop") : (snap.tarkov && snap.scene !== "game" ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
   if (snap.tarkov) renderTarkov(snap.tarkov, snap);
   if (snap.crash) renderCrash(snap.crash);
   text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
@@ -600,7 +578,11 @@ function render(snap: Snapshot): void {
   else text("idlePing", "Off");
   if (gpu) unit("idleGpu", String(gpu.temp_c), "°C");
   else text("idleGpu", DASH);
-  unit("idleCpu", String(Math.round(snap.cpu_pct)), "%");
+  // Tabbed out of a raid: the time it has left, in place of the CPU.
+  const raid = snap.scene === "away" ? snap.tarkov?.raid : null;
+  text("idleCpuLabel", raid ? raid.map : "CPU");
+  if (raid) text("idleCpu", raid.since ? raidClock(raid).time : "Loading");
+  else unit("idleCpu", String(Math.round(snap.cpu_pct)), "%");
   unit("idleRam", snap.ram_used_gb.toFixed(1), "GB");
 
   // Network page. League writes its own in-game ping; for every other game the only honest
@@ -666,6 +648,7 @@ async function poll(): Promise<void> {
     return;
   }
   busy = true;
+  const told = shown;
   try {
     const snap = await invoke<Snapshot>("panel_snapshot", { shown });
     // A sampler that has stopped writing leaves old numbers behind: treat them as no data.
@@ -676,19 +659,23 @@ async function poll(): Promise<void> {
     busy = false;
   }
   stage.classList.toggle("stale", !last);
-  advance(last);
+  if (last) {
+    stage.dataset.scene = last.scene;
+    show(pick(last));
+  }
   if (last) render(last);
   else {
     text("ctx", shown === "clock" ? dateLine() : "Rig Doctor");
     text("note", "Waiting for data");
   }
-  if (again) {
+  // The deck marks the key of the page on screen, so it hears of a change now.
+  if (again || shown !== told) {
     again = false;
     void poll();
   }
 }
 
-show("clock", ROTATION.idle.map(([p]) => p));
+show("clock");
 text("ctx", dateLine());
 void poll();
 setInterval(() => void poll(), 1000);

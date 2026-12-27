@@ -36,9 +36,11 @@ const MISSES: usize = 5;
 const HISTORY: usize = 120;
 /// Seconds the averages, jitter and loss are taken over.
 const WINDOW: usize = 60;
-/// A game stays "the game" this long after losing focus, so a quick alt-tab doesn't flip the panel.
+/// A game stays "the game" this long after losing focus, so a glance at another window changes nothing.
 #[cfg_attr(not(windows), allow(dead_code))]
-const GAME_HOLD: Duration = Duration::from_secs(20);
+const GAME_HOLD: Duration = Duration::from_secs(4);
+/// Without a key, a mouse move or a deck press for this long, nobody is there.
+const AFK: Duration = Duration::from_secs(5 * 60);
 /// A display this size or smaller, and not the primary one, is taken to be the mini screen.
 const MINI_MAX: (u32, u32) = (1280, 800);
 /// An unknown fullscreen app counts as a game only while the GPU is at least this busy.
@@ -107,10 +109,49 @@ pub struct Snapshot {
     pub tarkov: Option<crate::tarkov::Tarkov>,
     /// The last time a game crashed while the app ran.
     pub crash: Option<crate::crash::Crash>,
-    /// The page a deck key is holding on screen. None while the pages change by themselves.
+    /// The page a deck key is holding on screen, if it was asked for in the place the player is now:
+    /// in the game, or out of it. None while the scene picks the page.
     pub hold: Option<Page>,
+    pub scene: Scene,
+    /// Seconds since the last sign of someone at the PC.
+    pub idle_s: u64,
     /// Milliseconds since the sampler last finished a pass. Large means the numbers are stale.
     pub age_ms: u64,
+}
+
+/// What is going on at the PC. The mini screen and the deck both go by it, so they change together.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Scene {
+    /// Nothing being played.
+    #[default]
+    Desk,
+    /// A game in front.
+    Game,
+    /// Tarkov in front, in a raid or between raids.
+    Raid,
+    Lobby,
+    /// Tarkov running behind something else.
+    Away,
+    /// Nobody there.
+    Afk,
+}
+
+/// `raid`: whether Tarkov is in a raid. None when it isn't running.
+pub fn scene_of(snap: &Snapshot, raid: Option<bool>) -> Scene {
+    let playing = snap.mode == "game";
+    let tarkov = playing && snap.game.as_deref() == Some("Escape from Tarkov");
+    let afk = snap.idle_s >= AFK.as_secs();
+    match raid {
+        Some(true) if tarkov => Scene::Raid,
+        // Only the keyboard and mouse are seen, and other games can be played with a controller.
+        _ if playing && !(tarkov && raid.is_some()) => Scene::Game,
+        Some(true) => Scene::Away,
+        _ if afk => Scene::Afk,
+        Some(false) if tarkov => Scene::Lobby,
+        Some(false) => Scene::Away,
+        None => Scene::Desk,
+    }
 }
 
 /// The panel's pages, in the order a deck key steps through them.
@@ -158,6 +199,10 @@ pub struct Panel {
     ticked: Mutex<Option<Instant>>,
     /// Set by a deck key (src/deck.rs); lasts until it is cleared or the app closes.
     pub hold: Mutex<Option<Page>>,
+    /// Whether a game was in front when that page was asked for.
+    pub hold_in_game: Mutex<bool>,
+    /// The last deck press that asked for a page: a sign of someone there.
+    pub pressed: Mutex<Option<Instant>>,
     /// The page the panel last said it was showing.
     pub shown: Mutex<Page>,
     /// The process id of the last game that had focus.
@@ -304,6 +349,26 @@ pub fn running_game() -> Option<String> {
     win::programs().into_iter().find_map(|(pid, exe)| is_game(&exe, win::path_of(pid).as_deref(), false, None).then(|| game_name(&exe, "")))
 }
 
+/// Seconds since the keyboard or mouse was last used.
+#[cfg(windows)]
+fn input_idle_s() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: the struct is a live local that says its own size. Both counts wrap at the same point.
+    unsafe {
+        if GetLastInputInfo(&mut last) == 0 {
+            return 0;
+        }
+        u64::from(GetTickCount().wrapping_sub(last.dwTime)) / 1000
+    }
+}
+
+#[cfg(not(windows))]
+fn input_idle_s() -> u64 {
+    0
+}
+
 /// Whether the program with this process id still runs.
 #[cfg(windows)]
 pub fn running(pid: u32) -> bool {
@@ -374,7 +439,10 @@ pub fn ingame_of(samples: &[crate::matches::NetSample]) -> Option<InGame> {
 pub fn read(panel: &Panel) -> Result<Snapshot, String> {
     let mut snap = panel.snap.lock().map_err(|e| e.to_string())?.clone();
     snap.age_ms = panel.ticked.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_millis() as u64);
-    snap.hold = *panel.hold.lock().map_err(|e| e.to_string())?;
+    let in_game = *panel.hold_in_game.lock().map_err(|e| e.to_string())?;
+    snap.hold = panel.hold.lock().map_err(|e| e.to_string())?.filter(|_| in_game == (snap.mode == "game"));
+    let pressed = panel.pressed.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_secs());
+    snap.idle_s = input_idle_s().min(pressed);
     snap.crash = panel.crash.lock().map_err(|e| e.to_string())?.clone();
     Ok(snap)
 }
@@ -388,6 +456,7 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
     }
     let mut snap = read(&panel)?;
     snap.tarkov = app.state::<Arc<crate::tarkov::Watch>>().now();
+    snap.scene = scene_of(&snap, snap.tarkov.as_ref().map(|t| t.raid.is_some()));
     if snap.mode == "game" && snap.league {
         let dir = crate::app_dir(&app);
         snap.ingame = crate::relay::blocking(move || Ok(crate::matches::live(&dir))).await?.and_then(|m| ingame_of(&m.samples));
@@ -918,6 +987,8 @@ mod win {
                 tarkov: None,
                 crash: None,
                 hold: None,
+                scene: Scene::Desk,
+                idle_s: 0,
                 age_ms: 0,
             };
             *panel.snap.lock().unwrap() = snap;
@@ -955,6 +1026,32 @@ mod tests {
         assert_eq!(read(&panel).unwrap().hold, None);
         *panel.hold.lock().unwrap() = Some(Page::Net);
         assert_eq!(serde_json::to_value(read(&panel).unwrap()).unwrap()["hold"], "net");
+    }
+
+    #[test]
+    fn a_held_page_waits_for_its_place() {
+        let panel = Panel::default();
+        *panel.hold.lock().unwrap() = Some(Page::Map);
+        *panel.hold_in_game.lock().unwrap() = true;
+        assert_eq!(read(&panel).unwrap().hold, None, "held in the game, and it isn't in front");
+        panel.snap.lock().unwrap().mode = "game".into();
+        assert_eq!(read(&panel).unwrap().hold, Some(Page::Map));
+    }
+
+    #[test]
+    fn scenes() {
+        let s = |game: Option<&str>, idle_s, raid| scene_of(&Snapshot { mode: if game.is_some() { "game" } else { "idle" }.into(), game: game.map(Into::into), idle_s, ..Default::default() }, raid);
+        let tarkov = Some("Escape from Tarkov");
+        assert_eq!(s(None, 0, None), Scene::Desk);
+        assert_eq!(s(None, 300, None), Scene::Afk);
+        assert_eq!(s(Some("VALORANT"), 900, None), Scene::Game, "a controller isn't seen");
+        assert_eq!(s(Some("VALORANT"), 0, Some(true)), Scene::Game, "with Tarkov behind it");
+        assert_eq!(s(tarkov, 900, Some(true)), Scene::Raid, "sitting still in a raid");
+        assert_eq!(s(tarkov, 0, Some(false)), Scene::Lobby);
+        assert_eq!(s(tarkov, 300, Some(false)), Scene::Afk);
+        assert_eq!(s(None, 900, Some(true)), Scene::Away, "the raid goes on");
+        assert_eq!(s(None, 0, Some(false)), Scene::Away);
+        assert_eq!(s(None, 300, Some(false)), Scene::Afk);
     }
 
     #[test]

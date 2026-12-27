@@ -15,6 +15,7 @@
   let state = null;
   let socket = null;
   let polling = false;
+  let again = false;
 
   async function ask(path, method, timeout) {
     const stop = new AbortController();
@@ -46,17 +47,22 @@
   }
 
   /** Everything sits in the upper part: the key's frame hides the lowest quarter from the player. */
-  function draw({ icon, text, lines, alert, off }) {
+  function draw({ icon, text, lines, alert, off, on }) {
     g.fillStyle = alert ? "#fff" : "#000";
     g.fillRect(0, 0, SIZE, SIZE);
     g.textAlign = "center";
     g.textBaseline = "middle";
     const ink = alert ? "#000" : "#fff";
     const quiet = "#7a7a7a";
+    // The page on the mini screen is this key's.
+    if (on) {
+      g.fillStyle = ink;
+      g.fillRect(24, 0, SIZE - 48, 5);
+    }
     if (lines) {
       const side = alert ? ink : quiet;
       line(lines[0], 17, 21, 600, side);
-      line(lines[1], 54, 44, 700, ink);
+      line(lines[1], 54, 44, 700, off ? quiet : ink);
       line(lines[2], 92, 21, 600, side);
       return canvas.toDataURL("image/png");
     }
@@ -78,7 +84,7 @@
 
   function render() {
     for (const [context, key] of keys) {
-      const face = Keys.face(key.kind, state, local);
+      const face = Keys.shown(key.kind, state, local);
       const drawn = JSON.stringify(face);
       if (drawn === key.drawn) continue;
       key.drawn = drawn;
@@ -89,7 +95,12 @@
   // ---------- asking and pressing ----------
 
   async function poll() {
-    if (polling || !keys.size) return;
+    if (!keys.size) return;
+    // A key pressed while an answer is on its way may not be in it.
+    if (polling) {
+      again = true;
+      return;
+    }
     polling = true;
     try {
       const answer = await ask("/state", "GET", 2000);
@@ -101,6 +112,10 @@
     }
     polling = false;
     render();
+    if (again) {
+      again = false;
+      void poll();
+    }
   }
 
   function showFor(name, value, ms) {
