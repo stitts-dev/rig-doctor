@@ -43,6 +43,65 @@ const MAPS: Record<string, Geometry> = {
   },
 };
 
+/** Heights a floor covers, from and up to, and the parts of the map where that is so, each by two
+ *  opposite corners. With no parts, it is so everywhere. */
+type Reach = [from: number, to: number, parts?: Corners[]];
+
+/** Which heights belong to a floor other than the first, by its group or folder. From the same list. */
+const REACH: Record<string, Record<string, Reach[]>> = {
+  Streets: {
+    Second_Floor: [[10, 15], [5, 10, [[[-190, 222], [-162, 237.5]]]]],
+    Third_Floor: [[15, 20]],
+    Fourth_Floor: [[20, 25]],
+    Fifth_Floor: [[25, Infinity]],
+    Underground_Level: [[-Infinity, -6], [-Infinity, 0, [[[-13, -16], [28, 33]]]], [-Infinity, 2, [[[151, 344], [275, 418]]]]],
+  },
+  "Ground Zero": {
+    Second_Floor: [[28, 32.3], [26, 31, [[[98, 216], [91, 228]]]]],
+    Third_Floor: [[32.3, Infinity]],
+    Underground_Level: [[-Infinity, 21, [[[117, -100], [43, 190]], [[143, 49], [117, 80]]]]],
+  },
+  Customs: {
+    Second_Floor: [
+      [2.7, 6.5, [[[243, 190], [165, 125]], [[116, -83], [72, -170]], [[356, -30], [341, -84]], [[334, -52], [321, -59]], [[589, 10], [577, -1]], [[580, -104], [532, -134]], [[625, -120], [599, -139]]]],
+      [5.7, Infinity, [[[580, -104], [532, -134]], [[-199, -90], [-223, -131]], [[239, 3], [169, -160]], [[336, -56], [316, -95]], [[584, -46], [556, -92]], [[93, 0], [65, -22]]]],
+      [14, 15, [[[497, -44], [450, -90]]]],
+      [3.9, 7.6, [[[73, 57], [22, -38]]]],
+      [4.4, 6.5, [[[119, -57], [100, -42]]]],
+      [4.6, 7.9, [[[279, -79], [246, -1.4]]]],
+    ],
+    Third_Floor: [[5.7, Infinity, [[[243, 190], [165, 125]]]], [7.7, 11.3, [[[73, -73], [22, -38]]]], [6.7, 11.6, [[[126, -64], [88, -35]]]], [8, 11.1, [[[279, -79], [246, -1.4]]]]],
+    Underground_Level: [[-Infinity, 0.5, [[[635, -137], [620, -125]], [[473, -122], [458, -110]], [[314, -173], [308, -184]], [[349, -88], [323, -32]], [[219, -158], [193, -137]], [[122, -61], [88, -40]]]]],
+  },
+  Factory: { Second_Floor: [[3, 6]], Third_Floor: [[6, Infinity]], Basement: [[-Infinity, -1]] },
+  Interchange: { First_Floor: [[25, 34, [[[120, 218], [-222, -327]]]]], Second_Floor: [[34, Infinity, [[[120, 218], [-222, -327]]]]] },
+  Reserve: {
+    Bunkers: [
+      [-Infinity, -7.27, [[[128, -208], [18, -33]], [[-46, -42], [-176, 127]]]],
+      [-Infinity, -12, [[[-40, 124], [-124, 189]]]],
+      [-Infinity, 18, [[[23, 173], [-65, 189]]]],
+      [-7.27, -3.2, [[[74, -196], [19, -149]]]],
+      [-11, -4.6, [[[-246, -79], [-274, -53]], [[238, -26], [126, 45]]]],
+    ],
+  },
+  Shoreline: { Second_Floor: [[-1, 2]], Third_Floor: [[2, Infinity]], Underground_Level: [[-Infinity, -5, [[[-137, -68], [-237, -104]], [[-234, -134], [-268, -163]]]]] },
+  "The Lab": { "2nd": [[3, Infinity, [[[-101, -422], [-271, -270]]]]], technical: [[-Infinity, -0.9]] },
+  Icebreaker: {
+    "1_helipad": [[20.8, 23.5]],
+    "2_gym_canteen": [[23.5, 26.4]],
+    "3_archives": [[26.4, 29.1]],
+    "4_conference_room": [[29.1, 31.6]],
+    "5_cabins": [[31.6, 34.4]],
+    // The blocked stairs above it have no picture here.
+    "6_officers_deck": [[34.4, 39.8]],
+    "8_bridge": [[39.8, 43]],
+    "9_bridge_roof": [[43, Infinity]],
+    "-3_engine_room": [[-Infinity, 12.9]],
+    "-2_fuel_pumps": [[12.9, 15.6]],
+    "-1_storage_security": [[15.6, 18.2]],
+  },
+};
+
 /** A place turned to the picture's axes: x to the right, y down. */
 function turned(turn: number, x: number, z: number): [number, number] {
   const a = (turn * Math.PI) / 180;
@@ -69,6 +128,21 @@ export function place(map: string, x: number, z: number): [number, number] {
   const f = frame(g);
   const [px, py] = turned(g.turn, x, z);
   return [(px - f.left) / f.w, (py - f.top) / f.h];
+}
+
+/** Which way someone faces on the picture, in degrees clockwise from up. `turn` is from the game's z
+ *  axis towards its x axis. */
+export function heading(map: string, turn: number): number {
+  const a = (turn * Math.PI) / 180;
+  const [x, y] = turned(MAPS[map].turn, Math.sin(a), Math.cos(a));
+  return (Math.atan2(x, -y) * 180) / Math.PI;
+}
+
+/** The floor a place is on, counted as in `floorName`. The first when its height says no other. */
+export function floorAt(map: string, x: number, y: number, z: number): number {
+  const within = ([[ax, az], [bx, bz]]: Corners): boolean => x >= Math.min(ax, bx) && x <= Math.max(ax, bx) && z >= Math.min(az, bz) && z <= Math.max(az, bz);
+  const on = ([, part]: [string, string]): boolean => !!REACH[map]?.[part]?.some(([from, to, parts]) => y >= from && y < to && (!parts || parts.some(within)));
+  return Math.max(0, MAPS[map]?.floors.findIndex(on) ?? 0);
 }
 
 export function floorName(map: string, floor: number): string {

@@ -7,7 +7,7 @@
 // going down or a game crashing takes the screen by itself.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { floorName, floorPicture, icon, photo, place, shape } from "./tarkov-map";
+import { floorAt, floorName, floorPicture, heading, icon, photo, place, shape } from "./tarkov-map";
 
 interface Line {
   target: string;
@@ -60,6 +60,8 @@ interface Tarkov {
   ways: { name: string; who: string; x: number | null; z: number | null; closed: boolean; needs: string | null }[];
   /** Whether they are the game's own list, and not every one there could be. */
   listed: boolean;
+  /** Where the player has been in it, by their screenshots, the newest last (src-tauri/src/position.rs). */
+  trail: { x: number; y: number; z: number; turn: number }[];
 }
 interface Chart {
   title: string;
@@ -317,12 +319,17 @@ function setNames(ways: { name: HTMLElement; x: number; y: number }[], goals: Bo
   }
 }
 
-function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
+function renderMap({ raid, needs, view, ways: open, listed, trail }: Tarkov): void {
   const map = view.map ?? raid?.map ?? "";
   const ratio = shape(map);
   const goals = needs?.goals.filter((g) => g.maps.includes(map)) ?? [];
   const quest = goals.some((g) => g.quest === view.quest) ? view.quest : null;
-  const floor = ratio ? floorName(map, view.floor) : "";
+  // Where the player is, on the map of the raid that is on. The floors start from theirs.
+  const been = ratio && raid?.map === map ? trail : [];
+  const you = been.at(-1);
+  const yours = you ? floorAt(map, you.x, you.y, you.z) : 0;
+  const level = yours + view.floor;
+  const floor = ratio ? floorName(map, level) : "";
   text("mapName", floor ? `${map} · ${floor}` : map);
   text("mapTime", raid ? raidClock(raid).time : "");
 
@@ -358,7 +365,7 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
   const zoom = zoomed ? CLOSE : 1;
   const set = goal ? Math.floor(goal.i / SIDE_ROWS) : Math.floor((Date.now() - sideFrom.at) / 1000 / ROWS_S) % sets;
   const from = set * SIDE_ROWS;
-  const key = JSON.stringify([map, floor, quest, zoomed, from, raid?.map === map && [open, listed], numbered, !!needs, view.quests]);
+  const key = JSON.stringify([map, floor, quest, zoomed, from, raid?.map === map && [open, listed], numbered, !!needs, view.quests, been]);
   if (key === drawnMarks) return;
   drawnMarks = key;
 
@@ -439,28 +446,32 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
     }
     return { el, name, who: e.who, ...at };
   });
+  const me = you ? [put(floorName(map, yours) === floor ? "you" : "you off", you.x, you.z, "")] : [];
+  if (you) me[0].style.transform = `translate(-50%, -50%) rotate(${heading(map, you.turn)}deg)`;
   $("mapMarks").replaceChildren(
+    ...(been.length > 1 ? [route(been.map((p) => place(map, p.x, p.z)))] : []),
     ...ways.map((e) => e.el),
     ...spots.map((s) => put(s === goal ? "goal at" : "goal", s.x, s.z, String(s.i + 1))),
+    ...me,
   );
 
   // The PMC's own names get their place first.
   const rank = ["pmc", "shared", "scav", "transit"];
   if (!view.quests) setNames(
     ways.sort((a, b) => rank.indexOf(a.who) - rank.indexOf(b.who)),
-    spots.map((s): Box => {
+    [...spots, ...(you ? [you] : [])].map((s): Box => {
       const [u, v] = place(map, s.x, s.z);
       const [x, y] = [left + u * w, top + v * h];
       return [x - 12, y - 12, x + 12, y + 12];
     }),
   );
 
-  const want = `${map}/${view.floor}`;
+  const want = `${map}/${floor}`;
   if (want === drawnMap) return;
   drawnMap = want;
   image.removeAttribute("src");
   image.classList.toggle("photo", photo(map));
-  floorPicture(map, view.floor).then(
+  floorPicture(map, level).then(
     (url) => {
       if (drawnMap === want) image.src = url;
     },
@@ -472,6 +483,18 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
       drawnMarks = "";
     },
   );
+}
+
+/** The way walked, as a line over the whole picture. */
+function route(points: [number, number][]): SVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  svg.setAttribute("viewBox", "0 0 1 1");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", "route");
+  line.setAttribute("points", points.map((p) => p.join(",")).join(" "));
+  svg.append(line);
+  return svg;
 }
 
 /** The raid's clock: the time left, or for a Scav, who joins one already running, the time since. */

@@ -37,6 +37,7 @@ pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod position;
 pub mod tarkov;
 pub mod update;
 pub mod visual;

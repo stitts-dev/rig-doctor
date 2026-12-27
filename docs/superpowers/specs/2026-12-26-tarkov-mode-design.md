@@ -11,6 +11,7 @@ The deck's Match and Route keys and the mini screen's in-game numbers only know 
 | Data | Source |
 |---|---|
 | Map, server city, raid start and end, average ping of the last raid | Tarkov's own log files |
+| Where the player is, which way they face and how high up | The names of the screenshots the game's own key takes, which hold all three. The pictures are not opened |
 | Which quests are active, per character (PvP, Season, PvE) | Quest messages in the same logs, replayed from the oldest log kept |
 | Quest names, goals and items | `json.tarkov.dev`, the free public data the tarkov.dev site runs on; kept on disk and refreshed once a day, only while Tarkov runs |
 
@@ -38,6 +39,7 @@ While Tarkov runs:
 | Mini screen | Raid, map, quests and items pages in a raid. Quests, items, history, network and hardware between raids |
 
 - Quests page: in a raid, the goals that can be done on this map, then goals that count anywhere. Between raids, every active quest with its maps, and the map most of them share.
+- Map page, once the player has taken a screenshot in the raid: an arrow where they are, a dotted line through where they were, and the floor they are on. The floor keys count from there, and the next screenshot brings it back. The arrow is hollow while another floor is up.
 - Items page: what active quests ask to hand over or place, how many, and whether it must be found in raid.
 - Map page: ways out stand out most, each with its name. Goals are small numbered dots. A Scav sees Scav exits. A goal the data gives no place for has a grey number.
 - Items show their icons, up to four where several will do.
@@ -48,7 +50,7 @@ While Tarkov runs:
 
 ## Rules
 
-- Reads log files and the list of running programs. Never opens the game for reading, draws over it or sends it input.
+- Reads log files, the names in the game's screenshot folder and the list of running programs. Never opens the game for reading, draws over it or sends it input.
 - The panel's own once-a-second look at the front window used to ask Windows for more access to that program than it needs. It now asks only for its name and path.
 - No quest, profile or name is in any request. The quest data is fetched whole. Icons and maps are fetched one by one when first shown, so the site could infer which items and maps this PC looks at. No IP address, login token, message text or other player's name is kept or passed on.
 - A quest the public list doesn't know is left out.
@@ -58,6 +60,8 @@ While Tarkov runs:
 ## Limits
 
 - The maps are the tarkov.dev community's, under CC BY-NC-SA 4.0: non-commercial use, with credit, and never in a cheat. They are fetched and not shipped, but Rig Doctor sells a relay subscription, so this needs the authors' permission or other maps before it is released to customers.
+- The place is as old as the last screenshot. The player presses the game's key for it. This never does.
+- Reserve's upper floors have no drawing here, so a player on one is shown on the ground floor.
 - No typing on the deck, so a quest is found by stepping to it.
 - Logs say when a quest starts, fails or finishes, not how many items were handed over, so the counts are what the quest asks for in total.
 - If Tarkov's logs were deleted, quests taken before that are unknown.

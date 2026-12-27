@@ -9,6 +9,7 @@
 use crate::panel::{Page, Panel};
 use crate::advisor;
 use crate::extracts::{ways, Listed, Output, Way};
+use crate::position::{self, Here};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -997,6 +998,8 @@ pub struct Tarkov {
     pub ways: Vec<Way>,
     /// Whether they are the game's own list, and not every one there could be.
     pub listed: bool,
+    /// Where the player has been in it, as far as their screenshots say. The last is the newest.
+    pub trail: Vec<Here>,
 }
 
 /// One reading of the logs.
@@ -1010,6 +1013,7 @@ struct Reading {
     history: History,
     ways: Vec<Way>,
     listed: bool,
+    trail: Vec<Here>,
 }
 
 /// What the deck's keys have picked for the map and quest pages.
@@ -1018,7 +1022,7 @@ pub struct View {
     pub map: Option<String>,
     pub quest: Option<String>,
     /// Steps through the map's floors, and through close-ups of its marks. The panel knows how many
-    /// there are of each.
+    /// there are of each. Floors are counted from the one the player is on, or else the ground.
     pub floor: usize,
     pub zoom: usize,
     /// Whether the map shows the quests' goals. Otherwise it shows the ways out.
@@ -1227,9 +1231,9 @@ impl Watch {
 
     /// Answers whether a raid just ended.
     fn put(&self, r: Reading) -> bool {
-        let Reading { raid, last, needs, found, news, history, ways, listed } = r;
+        let Reading { raid, last, needs, found, news, history, ways, listed, trail } = r;
         let Ok(mut now) = self.0.lock() else { return false };
-        let (mut view, before) = now.take().map_or_else(Default::default, |t| (t.view, t.raid));
+        let (mut view, before, was) = now.take().map_or_else(Default::default, |t| (t.view, t.raid, t.trail));
         let ended = raid.is_none() && before.is_some();
         if let Some(r) = raid.as_ref().filter(|r| before.as_ref().is_none_or(|b| b.map != r.map)) {
             view = View { map: Some(r.map.clone()), quest: view.quest, ..View::default() };
@@ -1237,11 +1241,15 @@ impl Watch {
             // Back in the menus, the raid's map is no longer the one to look at.
             view = View { quest: view.quest, ..View::default() };
         }
+        // A new screenshot brings the raid's map back to the floor the player is on.
+        if trail.len() > was.len() && raid.as_ref().map(|r| &r.map) == view.map.as_ref() {
+            view.floor = 0;
+        }
         // A quest just handed in is no longer there to show.
         if let Some(n) = &needs {
             view.quest = view.quest.filter(|q| n.quests.iter().any(|a| a.name == *q));
         }
-        *now = Some(Tarkov { raid, last, needs, found, news, history, view, ways, listed });
+        *now = Some(Tarkov { raid, last, needs, found, news, history, view, ways, listed, trail });
         ended
     }
 }
@@ -1311,6 +1319,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
     // The page let go when the last raid ended, to bring back if that was only a change of map.
     let mut held: Option<Page> = None;
     let mut raiding = false;
+    let shots = position::folder();
     let mut output = Output::default();
     // When the raid that is on began.
     let mut began: Option<String> = None;
@@ -1345,6 +1354,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
                 eprintln!("tarkov: {}: {e}", kept.display());
             }
         }
+        let trail = since.as_deref().zip(shots.as_deref()).map_or_else(Vec::new, |(since, dir)| position::trail(dir, since));
         let past = history(&log.played);
         if let Ok(mut p) = watch.2.lock().map_err(drop) {
             if p.last() != log.played.last() || p.len() != log.played.len() {
@@ -1355,7 +1365,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
             let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, log.mode == "PvpSeason", granted, list.as_deref()))).unwrap_or_default();
-            if watch.put(Reading { ways, listed: list.is_some(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
+            if watch.put(Reading { ways, listed: list.is_some(), trail: trail.clone(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
                 // Dead or out: the page held for the raid goes, and the menu pages take turns.
                 held = let_go(panel);
             }
@@ -1623,6 +1633,49 @@ mod tests {
         let all = exits_in(maps, r#"{"data":{"e1":"Old gate","t1":"Transit to Customs"}}"#).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all["Ground Zero"], [Exit { id: "e1".into(), name: "Old gate".into(), who: "pmc".into(), x: 1.0, z: 2.0, euros: Some(150) }, Exit { id: "t1".into(), name: "Transit to Customs".into(), who: "transit".into(), x: 3.0, z: 4.0, euros: None }]);
+    }
+
+    #[test]
+    fn the_raid_in_the_logs_finds_its_screenshots() {
+        let text = line("19:31:00", "Session mode: Regular") + &picked("19:31:10", PMC) + &joined("19:32:00", PMC, "bigmap", "x_1") + &line("19:32:10", "GameStarted:");
+        let since = log(&text).raid.unwrap().since.expect("the raid began");
+        let dir = std::env::temp_dir().join(format!("rd-position-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 19:31 and 19:33 that day, in UTC.
+        for (minute, x, at) in [(31, 1, 1_796_758_260), (33, 2, 1_796_758_380)] {
+            let file = std::fs::File::create(dir.join(format!("2026-12-08[19-{minute}]_{x}, 2, 3_0, 0, 0, 1_9.90 (0).png"))).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+        }
+        let trail = position::trail(&dir, &since);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(trail, [Here { x: 2.0, y: 2.0, z: 3.0, turn: 0.0 }]);
+    }
+
+    #[test]
+    fn a_screenshot_brings_back_the_players_floor() {
+        let w = Watch::default();
+        let raid = raid_on(MAPS.iter().find(|m| m.name == "Customs"), "", None, false);
+        let put = |x: &[f64]| w.put(Reading { raid: Some(raid.clone()), trail: x.iter().map(|x| Here { x: *x, y: 0.0, z: 0.0, turn: 0.0 }).collect(), ..Reading::default() });
+        let floor = || w.now().unwrap().view.floor;
+        put(&[1.0]);
+        w.press(Key::Map, Page::Map).unwrap();
+        put(&[1.0]);
+        assert_eq!(floor(), 1, "nothing new, so the picked floor stays");
+        put(&[1.0, 2.0]);
+        assert_eq!(floor(), 0);
+        w.press(Key::OtherMap, Page::Map).unwrap();
+        w.press(Key::Map, Page::Map).unwrap();
+        put(&[1.0, 2.0, 3.0]);
+        assert_eq!(floor(), 1, "another map is left alone");
+        let w = Watch::default();
+        let put = |x: &[f64]| w.put(Reading { raid: Some(raid.clone()), trail: x.iter().map(|x| Here { x: *x, y: 0.0, z: 0.0, turn: 0.0 }).collect(), ..Reading::default() });
+        put(&[1.0]);
+        w.press(Key::Map, Page::Map).unwrap();
+        put(&[1.0, 1.0]);
+        assert_eq!(w.now().unwrap().view.floor, 0, "one more from the same spot");
+        w.press(Key::Map, Page::Map).unwrap();
+        put(&[1.0]);
+        assert_eq!(w.now().unwrap().view.floor, 1, "one was deleted");
     }
 
     #[test]
