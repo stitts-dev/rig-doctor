@@ -3,7 +3,7 @@
 //! are all this reads: never a picture, and never the game. Without a screenshot there is no place.
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Where the player was when a screenshot was taken, in the game's metres.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -20,6 +20,22 @@ pub struct Here {
 pub fn folder() -> Option<PathBuf> {
     Some(dirs::document_dir()?.join("Escape from Tarkov").join("Screenshots"))
 }
+
+/// When a file was last put in the folder, or taken out.
+pub fn changed(folder: &Path) -> Option<SystemTime> {
+    std::fs::metadata(folder).ok()?.modified().ok()
+}
+
+/// Waits until the folder has changed since `seen`, but no longer than `most`.
+pub fn wait(folder: &Path, seen: Option<SystemTime>, most: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < most && changed(folder) == seen {
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// How often the folder is looked at while a raid is on. It is one question about one folder.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// Where the player has been in the raid that began then, oldest first.
 pub fn trail(folder: &Path, since: &str) -> Vec<Here> {
@@ -105,6 +121,26 @@ mod tests {
         for name in ["", "notes.txt", "2026-10-02[10-41] (0).png", "2026-10-02[10-41]_1, 2_0, 0, 0, 1_9.90 (0).png", "2026-10-02[10-41]_1, 2, x_0, 0, 0, 1_9.90 (0).png", "2026-10-02[10-41]_NaN, 2, 3_0, 0, 0, 1_9.90 (0).png", "9223372036854775807-01-01[00-00]_1, 2 (0).png", "é]_1, 2, 3_0, 0, 0, 1_9 (0).png"] {
             assert_eq!(named(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_new_screenshot_ends_the_wait() {
+        let dir = std::env::temp_dir().join(format!("rd-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let seen = changed(&dir);
+        let start = Instant::now();
+        wait(&dir, seen, Duration::from_millis(300));
+        assert!(start.elapsed() >= Duration::from_millis(300), "nothing new");
+        let (start, file) = (Instant::now(), dir.join(NAME));
+        let taken = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::write(file, "").unwrap();
+        });
+        wait(&dir, seen, Duration::from_secs(20));
+        let took = start.elapsed();
+        taken.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(took >= Duration::from_millis(150) && took < Duration::from_secs(10), "{took:?}");
     }
 
     /// 2026-10-02 10:41:30 in a zone four hours behind UTC.

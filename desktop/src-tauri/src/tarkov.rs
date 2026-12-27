@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(windows)]
+use tauri::Emitter;
 use tauri::{AppHandle, Manager};
 
 const GAME: &str = "EscapeFromTarkov.exe";
@@ -1322,7 +1324,7 @@ fn let_go(panel: &Panel) -> Option<Page> {
 
 /// Follows the game for as long as the app runs.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
+fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
     let mut reader = Reader::default();
     let mut books: HashMap<&'static str, Book> = HashMap::new();
     let mut retry: Option<std::time::Instant> = None;
@@ -1338,6 +1340,8 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
     // When the raid that is on began.
     let mut began: Option<String> = None;
     let mut first = true;
+    // How many screenshots the raid had.
+    let mut been = 0;
     loop {
         let logs = crate::panel::program_path(GAME).and_then(|exe| Some(Path::new(&exe).parent()?.join("Logs")));
         let Some(logs) = logs else {
@@ -1368,6 +1372,8 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
                 eprintln!("tarkov: {}: {e}", kept.display());
             }
         }
+        // Asked before the names are read, so one saved meanwhile is not missed.
+        let seen = shots.as_deref().and_then(position::changed);
         let trail = since.as_deref().zip(shots.as_deref()).map_or_else(Vec::new, |(since, dir)| position::trail(dir, since));
         let past = history(&log.played);
         if let Ok(mut p) = watch.2.lock().map_err(drop) {
@@ -1411,7 +1417,15 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
             }
         }
         first = false;
-        std::thread::sleep(EVERY);
+        if trail.len() > been {
+            // The mini screen would ask by itself only once a second.
+            look();
+        }
+        been = trail.len();
+        match shots.as_deref().filter(|_| raiding) {
+            Some(dir) => position::wait(dir, seen, EVERY),
+            None => std::thread::sleep(EVERY),
+        }
     }
 }
 
@@ -1422,7 +1436,8 @@ pub fn start(app: &AppHandle) {
     {
         let panel = app.state::<Arc<Panel>>().inner().clone();
         let dir = crate::app_dir(app).join("tarkov");
-        std::thread::spawn(move || follow(&watch, &panel, &dir));
+        let app = app.clone();
+        std::thread::spawn(move || follow(&watch, &panel, &dir, || drop(app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ()))));
     }
 }
 
