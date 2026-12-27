@@ -7,6 +7,7 @@
 //! logs say all of this, and its anti-cheat has every reason to dislike a program that looks inside.
 
 use crate::panel::{Page, Panel};
+use crate::advisor;
 use crate::extracts::{ways, Listed, Output, Way};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -588,6 +589,21 @@ impl Book {
         names.join(" / ") + more
     }
 
+    /// How many quests come after this one, however far down the line.
+    fn leads_to(&self, id: &str) -> usize {
+        let mut seen = HashSet::from([id]);
+        let mut next = vec![id];
+        while let Some(now) = next.pop() {
+            for (after, t) in &self.tasks {
+                let waits = t["taskRequirements"].as_array().into_iter().flatten().any(|r| r["task"] == now && ids(&r["status"]).any(|s| s == "complete"));
+                if waits && seen.insert(after) {
+                    next.push(after);
+                }
+            }
+        }
+        seen.len() - 1
+    }
+
     /// The quests still active after these messages, oldest first.
     fn active(&self, changes: &[Change]) -> Vec<&Value> {
         let mut now: BTreeMap<&str, (usize, Quest)> = BTreeMap::new();
@@ -676,6 +692,8 @@ pub struct Needs {
     /// What there is to do in a raid. Handing things over happens outside one, so it isn't here.
     pub goals: Vec<Goal>,
     pub items: Vec<Item>,
+    /// The raids that would move these quests the most, the next one first.
+    pub plan: Vec<advisor::Step>,
     pub exits: HashMap<String, Vec<Exit>>,
 }
 
@@ -687,11 +705,19 @@ fn capital(s: &str) -> String {
 fn needs(book: &Book, changes: &[Change]) -> Needs {
     let active = book.active(changes);
     let mut out = Needs { exits: book.exits.clone(), ..Needs::default() };
+    let mut quests = Vec::new();
     for task in active {
         let quest = book.say(&task["name"]);
         out.quests.push(Active { name: quest.clone(), wiki: task["wikiLink"].as_str().unwrap_or_default().into() });
         let goals: Vec<&Value> = task["objectives"].as_array().into_iter().flatten().filter(|o| o["optional"] != true).collect();
         // The same items are often listed twice, to find and then to hand over.
+        let mut work = advisor::Quest {
+            name: quest.clone(),
+            xp: task["experience"].as_u64().unwrap_or(0),
+            leads_to: task["id"].as_str().map_or(0, |id| book.leads_to(id)),
+            hands_over: goals.iter().any(|o| o["type"] == "giveItem"),
+            tasks: Vec::new(),
+        };
         let handed: Vec<&Value> = goals.iter().filter(|o| o["type"] == "giveItem").map(|o| &o["items"]).collect();
         for o in &goals {
             let kind = o["type"].as_str().unwrap_or_default();
@@ -715,9 +741,25 @@ fn needs(book: &Book, changes: &[Change]) -> Needs {
                     maps.push(name.into());
                 }
             }
+            // One key of each list opens it. What is planted or marked with is brought too.
+            let keys = o["requiredKeys"].as_array().into_iter().flatten().filter_map(|any| ids(any).next());
+            let left = all.iter().copied().take(usize::from(matches!(kind, "plantItem" | "mark")));
+            work.tasks.push(advisor::Task {
+                text: text.clone(),
+                count: o["count"].as_u64().unwrap_or(1),
+                kind: match kind {
+                    "shoot" => advisor::Kind::Kill,
+                    "extract" => advisor::Kind::Extract,
+                    _ => advisor::Kind::Other,
+                },
+                maps: maps.clone(),
+                bring: keys.chain(left).map(|id| book.name(id).to_string()).collect(),
+            });
             out.goals.push(Goal { quest: quest.clone(), text, count: o["count"].as_u64().unwrap_or(1), maps, spots: spots(o) });
         }
+        quests.push(work);
     }
+    out.plan = advisor::plan(&quests);
     out
 }
 
@@ -1103,6 +1145,14 @@ impl Watch {
     #[cfg(windows)]
     fn sync_extracts(&self, since: &str, fresh: bool, log: &Path) {
         let on = || self.now().and_then(|t| t.raid?.since).as_deref() == Some(since);
+        let note = |what: &str| {
+            let kept = std::fs::read_to_string(log).unwrap_or_default();
+            let mut lines: Vec<&str> = kept.lines().collect();
+            lines.drain(..lines.len().saturating_sub(49));
+            let line = format!("raid {since}, at {}: {what}", crate::geoip::now_secs());
+            lines.push(&line);
+            let _ = std::fs::write(log, lines.join("\n") + "\n");
+        };
         let read = |when: &str| {
             let done = self.read_extracts();
             let said = match &done {
@@ -1110,10 +1160,7 @@ impl Watch {
                 Ok(false) => "the list wasn't up".into(),
                 Err(e) => e.clone(),
             };
-            let kept = std::fs::read_to_string(log).unwrap_or_default();
-            let mut lines: Vec<&str> = kept.lines().collect();
-            lines.drain(..lines.len().saturating_sub(49));
-            let _ = std::fs::write(log, format!("{}{}raid {since}, {when}, at {}: {said}\n", lines.join("\n"), if lines.is_empty() { "" } else { "\n" }, crate::geoip::now_secs()));
+            note(&format!("{when}, {said}"));
             done == Ok(true)
         };
         for _ in 0..if fresh { 3 } else { 0 } {
@@ -1122,6 +1169,7 @@ impl Watch {
             }
             std::thread::sleep(EVERY);
         }
+        note("listening for its key");
         while crate::extracts::wait_for_key(on) {
             // It takes a moment to come up.
             std::thread::sleep(Duration::from_millis(400));

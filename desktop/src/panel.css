@@ -119,6 +119,21 @@ b { font-weight: 700; }
 .list li .label { display: block; font-size: 15px; letter-spacing: 0.08em; overflow: hidden; text-overflow: ellipsis; }
 .list li b { min-width: 62px; font-size: 40px; }
 
+.list > [hidden], #advice[hidden] { display: none; }
+/* The next raid on the left, what to take, keep and do after it on the right. */
+#advice { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 226px; gap: 22px; }
+#adviceNow, #adviceSide { min-width: 0; overflow: hidden; }
+#adviceNow h2 { font-size: 40px; line-height: 46px; }
+#adviceWhy { font-size: 16px; line-height: 20px; color: #a8a8a8; margin-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#adviceTodo { list-style: none; padding: 0; }
+#adviceTodo li { display: block; height: auto; padding: 7px 0; border-top: 1px solid var(--line); }
+#adviceTodo b { display: block; min-width: 0; font-size: 19px; line-height: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#adviceTodo span, #adviceSide p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; line-height: 18px; }
+#adviceTodo span { color: #a8a8a8; }
+#adviceSide { border-left: 1px solid var(--line); padding-left: 16px; }
+#adviceSide .label { font-size: 14px; margin-bottom: 3px; }
+#adviceSide p { margin-bottom: 3px; }
+#adviceSide p:has(+ .label) { margin-bottom: 12px; }
 .list h2 { font-size: 32px; line-height: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #page-quest { gap: 0; }
 #page-quest li { height: 92px; }

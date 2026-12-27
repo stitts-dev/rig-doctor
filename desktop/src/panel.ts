@@ -38,6 +38,8 @@ interface Tarkov {
     quests: { name: string }[];
     goals: { quest: string; text: string; count: number; maps: string[]; spots: { map: string; x: number; z: number }[] }[];
     items: { name: string; count: number; found_in_raid: boolean; quest: string; ids: string[] }[];
+    /** The raids that would move the quests the most, the next one first (src-tauri/src/advisor.rs). */
+    plan: { map: string; quests: number; finishes: number; leads_to: number; todo: { quest: string; text: string; count: number }[]; bring: string[] }[];
     exits: Record<string, { name: string; who: string; x: number; z: number }[]>;
   } | null;
   news: {
@@ -526,6 +528,43 @@ function newsRows({ sold, insurance }: Tarkov["news"]): Row[] {
   ];
 }
 
+const TODO_ROWS = 3;
+
+/** Between raids: the raid to play next and why, and what to take, keep and do after it. */
+function renderAdvice(needs: NonNullable<Tarkov["needs"]>): void {
+  const [next, ...then] = needs.plan;
+  if (!next) return;
+  const n = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
+  text("adviceMap", next.map);
+  text("adviceWhy", [next.quests > TODO_ROWS ? `Top ${TODO_ROWS} of ${next.quests} quests` : n(next.quests, "quest"), next.finishes ? `could finish ${next.finishes}` : "", next.leads_to ? `leads to ${next.leads_to} more` : ""].filter(Boolean).join(" · "));
+  const el = (tag: string, words: string, cls = ""): HTMLElement => Object.assign(document.createElement(tag), { textContent: words, className: cls });
+  // One row for each quest, with everything it wants on this map. The heading names the map already.
+  const quests = new Map<string, string[]>();
+  for (const t of next.todo) {
+    const words = t.text.replace(` on ${next.map}`, "");
+    quests.set(t.quest, [...(quests.get(t.quest) ?? []), t.count > 1 ? `${t.count}× ${words}` : words]);
+  }
+  $("adviceTodo").replaceChildren(
+    ...[...quests].slice(0, TODO_ROWS).map(([quest, todo]) => {
+      const li = document.createElement("li");
+      li.append(el("b", quest), el("span", todo.join("; ")));
+      return li;
+    }),
+  );
+  const part = (title: string, all: string[], most: number): HTMLElement[] =>
+    all.length ? [el("div", title, "label"), ...all.slice(0, most).map((a, i) => el("p", i === most - 1 && all.length > most ? `and ${all.length - i} more` : a))] : [];
+  // The same thing wanted by two quests is one line.
+  const keep = new Map<string, number>();
+  for (const i of needs.items) {
+    if (!i.found_in_raid) continue;
+    // Said short: "medicine" for "Any medicine items", and the first of several kinds.
+    const [first, ...others] = i.name.replace(/^Any (.*) items$/, "$1").split(" / ");
+    const name = others.length ? `${first} or similar` : first;
+    keep.set(name, (keep.get(name) ?? 0) + i.count);
+  }
+  $("adviceSide").replaceChildren(...part("Bring", next.bring, 3), ...part("Keep if found", [...keep].map(([name, count]) => `${count}× ${name}`), 4), ...part("Then", then.map((s) => `${s.map} (${s.quests})`), 2));
+}
+
 function renderTarkov(t: Tarkov, snap: Snapshot): void {
   const { raid, last, needs, view } = t;
   renderMap(t);
@@ -551,27 +590,18 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
     return;
   }
   const { goals, items } = needs;
+  const advise = !raid && needs.plan.length > 0;
+  $("advice").hidden = !advise;
+  $("questsLabel").hidden = $("questsList").hidden = advise;
+  if (advise) renderAdvice(needs);
   if (raid) {
     const here = goals.filter((g) => g.maps.includes(raid.map));
     const anywhere = goals.filter((g) => !g.maps.length);
     const row = (g: (typeof goals)[number], where = ""): Row => ({ lead: g.count > 1 ? `${g.count}×` : undefined, text: g.text, under: g.quest + where });
     rows("quests", `To do on ${raid.map}`, [...here.map((g) => row(g)), ...anywhere.map((g) => row(g, " · any map"))], "No quest goals on this map");
   } else {
-    const byMap = new Map<string, Set<string>>();
-    const byQuest = new Map<string, Set<string>>();
-    for (const g of goals) {
-      const maps = byQuest.get(g.quest) ?? new Set<string>();
-      byQuest.set(g.quest, maps);
-      for (const m of g.maps) {
-        maps.add(m);
-        byMap.set(m, (byMap.get(m) ?? new Set<string>()).add(g.quest));
-      }
-    }
-    // Quests that only want things handed over have no goal in a raid. The items page has them.
-    for (const i of items) if (!byQuest.has(i.quest)) byQuest.set(i.quest, new Set());
-    const best = [...byMap].sort((a, b) => b[1].size - a[1].size)[0];
-    const title = best && best[1].size > 1 ? `Quests · most on ${best[0]} (${best[1].size})` : "Quests";
-    rows("quests", title, [...byQuest].map(([quest, maps]) => ({ text: quest, under: [...maps].join(", ") || "Any map" })), "No active quests in the logs");
+    // Nothing to plan a raid around: the quests by name.
+    rows("quests", "Quests", needs.quests.map((q) => ({ text: q.name, under: "Any map" })), "No active quests in the logs");
   }
   const item = (i: (typeof items)[number], under: string): Row => ({ lead: `${i.count}×`, ids: i.ids, text: i.name, under: [i.found_in_raid ? "Found in raid" : "", under].filter(Boolean).join(" · ") });
   const news = newsRows(t.news);
