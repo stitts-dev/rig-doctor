@@ -18,6 +18,7 @@ pub mod crash;
 pub mod deaths;
 pub mod deck;
 pub mod desk;
+pub mod extracts;
 pub mod gain;
 pub mod game_ranges;
 pub mod geoip;

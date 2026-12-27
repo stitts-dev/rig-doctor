@@ -16,7 +16,7 @@
    */
   const TARKOV = {
     work: ["map", "Map", "/tarkov/map", "/tarkov/map/other"],
-    split: ["zoom", "Zoom", "/tarkov/zoom"],
+    split: ["zoom", "Zoom", "/tarkov/zoom", "/tarkov/extracts"],
     main: ["prev", "Previous", "/tarkov/previous"],
     grid: ["next", "Next", "/tarkov/next"],
     globe: ["box", "Items", "/panel/items", "/tarkov/items/clear"],

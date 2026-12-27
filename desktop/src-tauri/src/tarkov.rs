@@ -7,6 +7,7 @@
 //! logs say all of this, and its anti-cheat has every reason to dislike a program that looks inside.
 
 use crate::panel::{Page, Panel};
+use crate::extracts::{ways, Output, Way};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -499,11 +500,13 @@ struct Book {
 /// A way out of a raid.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Exit {
-    name: String,
-    /// "pmc", "scav" or "shared".
-    who: String,
-    x: f64,
-    z: f64,
+    /// What the game's logs call it.
+    pub id: String,
+    pub name: String,
+    /// "pmc", "scav", "shared" or "transit".
+    pub who: String,
+    pub x: f64,
+    pub z: f64,
 }
 
 /// Every map's ways out, from the site's 9 MB of map data. Kept on disk as this and no more.
@@ -517,10 +520,18 @@ fn exits_in(maps: &str, maps_en: &str) -> Option<HashMap<String, Vec<Exit>>> {
         for e in m["extracts"].as_array().into_iter().flatten() {
             let key = e["name"].as_str().unwrap_or_default();
             let (Some(x), Some(z)) = (e["position"]["x"].as_f64(), e["position"]["z"].as_f64()) else { continue };
-            let exit = Exit { name: words.get(key).map_or(key, String::as_str).into(), who: e["faction"].as_str().unwrap_or("shared").into(), x, z };
+            let exit = Exit { id: key.into(), name: words.get(key).map_or(key, String::as_str).into(), who: e["faction"].as_str().unwrap_or("shared").into(), x, z };
             // Both versions of a map have the same ones.
             if !all.iter().any(|a| a.name == exit.name && a.who == exit.who) {
                 all.push(exit);
+            }
+        }
+        for t in m["transits"].as_array().into_iter().flatten() {
+            let key = t["description"].as_str().unwrap_or_default();
+            // One without a name isn't in the game's list either.
+            let (Some(name), Some(x), Some(z)) = (words.get(key), t["position"]["x"].as_f64(), t["position"]["z"].as_f64()) else { continue };
+            if !all.iter().any(|a| a.name == *name) {
+                all.push(Exit { id: key.into(), name: name.clone(), who: "transit".into(), x, z });
             }
         }
     }
@@ -938,6 +949,10 @@ pub struct Tarkov {
     pub news: News,
     pub history: History,
     pub view: View,
+    /// The ways out of the raid that is on.
+    pub ways: Vec<Way>,
+    /// Whether they are the game's own list, and not every one there could be.
+    pub listed: bool,
 }
 
 /// One reading of the logs.
@@ -949,6 +964,8 @@ struct Reading {
     found: bool,
     news: News,
     history: History,
+    ways: Vec<Way>,
+    listed: bool,
 }
 
 /// What the deck's keys have picked for the map and quest pages.
@@ -1048,9 +1065,10 @@ impl Tarkov {
 }
 
 /// What the deck and the mini screen read. None while the game isn't running. Beside it, how far the
-/// player has looked at the news, and every raid in the logs, kept after the game closes.
+/// player has looked at the news, every raid in the logs, kept after the game closes, and the list
+/// of extracts read last, with when its raid began.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>);
+pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>, Mutex<Option<(String, Vec<String>)>>);
 
 impl Watch {
     pub fn now(&self) -> Option<Tarkov> {
@@ -1059,6 +1077,20 @@ impl Watch {
 
     pub fn played(&self) -> Vec<Played> {
         self.2.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    /// Reads the game's list of extracts off the screen, for the raid that is on. Says whether the
+    /// list was up.
+    pub fn read_extracts(&self) -> Result<bool, String> {
+        let since = self.now().and_then(|t| t.raid?.since).ok_or("No raid is on.")?;
+        let Some(names) = crate::extracts::look()? else { return Ok(false) };
+        *self.3.lock().map_err(|e| e.to_string())? = Some((since, names));
+        Ok(true)
+    }
+
+    /// The list read for the raid that began then.
+    fn extracts(&self, since: Option<&str>) -> Option<Vec<String>> {
+        self.3.lock().ok()?.as_ref().filter(|(at, _)| Some(at.as_str()) == since).map(|(_, names)| names.clone())
     }
 
     /// Takes a deck key's press and says which page shows the result.
@@ -1104,7 +1136,7 @@ impl Watch {
 
     /// Answers whether a raid just ended.
     fn put(&self, r: Reading) -> bool {
-        let Reading { raid, last, needs, found, news, history } = r;
+        let Reading { raid, last, needs, found, news, history, ways, listed } = r;
         let Ok(mut now) = self.0.lock() else { return false };
         let (mut view, before) = now.take().map_or_else(Default::default, |t| (t.view, t.raid));
         let ended = raid.is_none() && before.is_some();
@@ -1118,7 +1150,7 @@ impl Watch {
         if let Some(n) = &needs {
             view.quest = view.quest.filter(|q| n.quests.iter().any(|a| a.name == *q));
         }
-        *now = Some(Tarkov { raid, last, needs, found, news, history, view });
+        *now = Some(Tarkov { raid, last, needs, found, news, history, view, ways, listed });
         ended
     }
 }
@@ -1177,7 +1209,7 @@ fn let_go(panel: &Panel) -> Option<Page> {
 
 /// Follows the game for as long as the app runs.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
+fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
     let mut reader = Reader::default();
     let mut books: HashMap<&'static str, Book> = HashMap::new();
     let mut retry: Option<std::time::Instant> = None;
@@ -1188,6 +1220,10 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
     // The page let go when the last raid ended, to bring back if that was only a change of map.
     let mut held: Option<Page> = None;
     let mut raiding = false;
+    let mut output = Output::default();
+    // When the raid that is on began. None until the logs have been read once: the game shows its
+    // list only as a raid begins, so one already on is left to the deck's key.
+    let mut began: Option<Option<String>> = None;
     loop {
         let logs = crate::panel::program_path(GAME).and_then(|exe| Some(Path::new(&exe).parent()?.join("Logs")));
         let Some(logs) = logs else {
@@ -1197,12 +1233,20 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
                 let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
+                (output, began) = (Output::default(), None);
             }
             std::thread::sleep(IDLE_EVERY);
             continue;
         };
         let log = reader.read(&logs);
         let mode = mode_path(&log.mode);
+        if let Some(run) = runs(&logs).pop() {
+            output.follow(&run);
+        }
+        let since = log.raid.as_ref().and_then(|r| r.since.clone());
+        // The two lines are written in the same moment, in either order.
+        let granted = output.granted.as_ref().filter(|(at, _)| since.as_ref().is_some_and(|s| at >= s || seconds(at, s) < 10)).map_or(&[][..], |(_, ids)| ids);
+        let list = watch.extracts(since.as_deref());
         let (marks, changed) = watch.marks(&log.newest());
         if changed {
             let _ = std::fs::create_dir_all(dir);
@@ -1219,7 +1263,8 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
         let mut show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
-            if watch.put(Reading { raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
+            let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, granted, list.as_deref()))).unwrap_or_default();
+            if watch.put(Reading { ways, listed: list.is_some(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
                 // Dead or out: the page held for the raid goes, and the menu pages take turns.
                 held = let_go(panel);
             }
@@ -1242,6 +1287,19 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
             }
         }
         raiding = log.raid.is_some();
+        if began.replace(since.clone()).is_some_and(|was| was != since) && since.is_some() {
+            let watch = watch.clone();
+            // The list comes up by itself for a moment.
+            std::thread::spawn(move || {
+                for _ in 0..3 {
+                    match watch.read_extracts() {
+                        Ok(true) => break,
+                        Ok(false) => std::thread::sleep(EVERY),
+                        Err(e) => return eprintln!("extracts: {e}"),
+                    }
+                }
+            });
+        }
         std::thread::sleep(EVERY);
     }
 }
@@ -1472,12 +1530,12 @@ mod tests {
     #[test]
     fn ways_out() {
         let maps = r#"{"data":{"maps":{
-            "a":{"id":"653e6760052c01c1c805532f","extracts":[{"name":"e1","faction":"pmc","position":{"x":1,"y":0,"z":2}},{"name":"e2","faction":"scav"}]},
+            "a":{"id":"653e6760052c01c1c805532f","extracts":[{"name":"e1","faction":"pmc","position":{"x":1,"y":0,"z":2}},{"name":"e2","faction":"scav"}],"transits":[{"description":"t1","position":{"x":3,"y":0,"z":4}},{"description":"t2","position":{"x":3,"y":0,"z":4}}]},
             "b":{"id":"65b8d6f5cdde2479cb2a3125","extracts":[{"name":"e1","faction":"pmc","position":{"x":1,"y":0,"z":2}}]},
             "c":{"id":"new","extracts":[]}}}}"#;
-        let all = exits_in(maps, r#"{"data":{"e1":"Old gate"}}"#).unwrap();
+        let all = exits_in(maps, r#"{"data":{"e1":"Old gate","t1":"Transit to Customs"}}"#).unwrap();
         assert_eq!(all.len(), 1);
-        assert_eq!(all["Ground Zero"], [Exit { name: "Old gate".into(), who: "pmc".into(), x: 1.0, z: 2.0 }]);
+        assert_eq!(all["Ground Zero"], [Exit { id: "e1".into(), name: "Old gate".into(), who: "pmc".into(), x: 1.0, z: 2.0 }, Exit { id: "t1".into(), name: "Transit to Customs".into(), who: "transit".into(), x: 3.0, z: 4.0 }]);
     }
 
     #[test]

@@ -37,6 +37,11 @@ tauri-plugin-single-instance = "2"
 # The home scene's device list (src/home.rs): the system's neighbour table, read without starting a program.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
+# Reading Tarkov's list of extracts from a screenshot (src/extracts.rs). The version Tauri uses.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams"]
+
 [profile.release]
 codegen-units = 1
 lto = true

@@ -348,6 +348,11 @@ impl Host for App {
             "/tarkov/map" => self.steer(Key::Map),
             "/tarkov/map/other" => self.steer(Key::OtherMap),
             "/tarkov/zoom" => self.steer(Key::Zoom),
+            "/tarkov/extracts" => match self.app.state::<Arc<crate::tarkov::Watch>>().read_extracts() {
+                Ok(true) => self.hold_tarkov(Page::Map),
+                Ok(false) => Err("The list isn't up. Press O twice first.".into()),
+                Err(e) => Err(e),
+            },
             "/tarkov/next" => self.steer(Key::Next),
             "/tarkov/previous" => self.steer(Key::Previous),
             "/tarkov/wiki" => self.wiki(),

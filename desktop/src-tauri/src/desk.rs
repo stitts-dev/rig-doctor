@@ -104,7 +104,7 @@ pub fn is_running(run: &str, names: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub use win::{clip, desktops, follow_games, overlay_on, replay_on, stop_replay, toggle_overlay, toggle_work};
+pub use win::{clip, desktops, follow_games, overlay_on, replay_on, screenshot, stop_replay, toggle_overlay, toggle_work};
 
 #[cfg(windows)]
 mod win {
@@ -343,6 +343,33 @@ mod win {
             }
             std::thread::sleep(Duration::from_secs(5));
         }
+    }
+
+    /// The pictures in the NVIDIA app's folder, which has one folder for each game.
+    fn pictures(root: &std::path::Path) -> std::collections::HashSet<std::path::PathBuf> {
+        let files = |p: &std::path::Path| std::fs::read_dir(p).into_iter().flatten().flatten().map(|f| f.path());
+        files(root).filter(|p| p.is_dir()).flat_map(|d| files(&d)).filter(|p| p.extension().is_some_and(|e| e == "png" || e == "jxr")).collect()
+    }
+
+    /// Has the NVIDIA app take a screenshot, and answers with its file.
+    pub fn screenshot() -> Result<std::path::PathBuf, String> {
+        const MISSING: &str = "The NVIDIA app is not here.";
+        let folder = read(NVIDIA, "DefaultPathW", RRF_RT_REG_BINARY).ok_or(MISSING)?;
+        let folder: Vec<u16> = folder.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|c| *c != 0).collect();
+        let folder = std::path::PathBuf::from(String::from_utf16_lossy(&folder));
+        let before = pictures(&folder);
+        control(CAPTURE, serde_json::json!({ "action": "capture_screenshot" })).ok_or(MISSING)??;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            let mut new: Vec<_> = pictures(&folder).difference(&before).cloned().collect();
+            match new.len() {
+                0 => std::thread::sleep(Duration::from_millis(100)),
+                1 => return Ok(new.remove(0)),
+                // The player took one too, and theirs must not be deleted.
+                _ => return Err("Two screenshots were taken at once.".into()),
+            }
+        }
+        Err("The NVIDIA app saved no screenshot.".into())
     }
 
     // ---------- the statistics overlay ----------

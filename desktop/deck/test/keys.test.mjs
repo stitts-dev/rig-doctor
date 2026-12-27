@@ -97,8 +97,8 @@ test("only a key with a hold waits to be let go", () => {
   for (const kind of ["hw", "back", "overlay", "split"]) assert.ok(instant(kind, state), kind);
   for (const kind of ["power", "panel", "route", "clip"]) assert.ok(!instant(kind, state), kind);
   const raid = { ...state, tarkov: { raid: {}, picked: true } };
-  for (const kind of ["match", "route", "split", "main", "grid"]) assert.ok(instant(kind, raid), kind);
-  for (const kind of ["work", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);
+  for (const kind of ["match", "route", "main", "grid"]) assert.ok(instant(kind, raid), kind);
+  for (const kind of ["work", "split", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);
 });
 
 test("the key of the page on the mini screen is marked", () => {
@@ -160,6 +160,8 @@ test("tarkov", () => {
   assert.equal(action("work", 0, on({})), "/tarkov/map");
   assert.equal(action("work", 600, on({})), "/tarkov/map/other");
   assert.equal(action("grid", 900, on({})), "/tarkov/next", "no hold of its own");
+  assert.equal(action("split", 0, on({})), "/tarkov/zoom");
+  assert.equal(action("split", 600, on({})), "/tarkov/extracts");
   assert.deepEqual(look("undo", on({ raid: null, picked: false })), ["book", "Wiki", false, true]);
   assert.equal(look("undo", on({ raid, picked: true }))[1], "Hold: wiki");
   assert.equal(action("undo", 0, on({ raid, picked: true })), null, "it would cover the raid");
