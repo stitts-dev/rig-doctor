@@ -154,8 +154,10 @@ b { font-weight: 700; }
 .exit.scav span, .exit.transit span { background: #000; color: var(--ink); box-shadow: 0 0 0 1px var(--ink-3); }
 .exit.transit { border-radius: 50%; }
 .exit.transit span { font-weight: 400; }
-#mapGoals.ways li { font-size: 13px; line-height: 1.25; margin-bottom: 5px; }
-#mapGoals.ways li b { align-self: center; width: auto; height: auto; border-radius: 0; border-width: 1px; padding: 0 4px; font-size: 11px; }
+/* An exit and, smaller, what it asks for: one line each, however long. */
+#mapGoals.ways li { display: block; font-size: 13px; line-height: 16px; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mapGoals.ways li small { display: block; font-size: 11px; line-height: 13px; overflow: hidden; text-overflow: ellipsis; }
+#mapGoals.ways li.transits { font-size: 11px; line-height: 14px; white-space: normal; color: var(--ink-3); margin-top: 8px; }
 /* One the game has closed to this player stays, but out of the way. */
 .exit.closed, .exit.closed span { background: #000; color: var(--ink-3); border-color: var(--ink-3); text-decoration: line-through; }
 .exit.closed { border: 2px solid var(--ink-3); }

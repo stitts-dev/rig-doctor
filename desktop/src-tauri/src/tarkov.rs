@@ -507,6 +507,8 @@ pub struct Exit {
     pub who: String,
     pub x: f64,
     pub z: f64,
+    /// What a car takes for the ride.
+    pub euros: Option<u64>,
 }
 
 /// Every map's ways out, from the site's 9 MB of map data. Kept on disk as this and no more.
@@ -520,7 +522,7 @@ fn exits_in(maps: &str, maps_en: &str) -> Option<HashMap<String, Vec<Exit>>> {
         for e in m["extracts"].as_array().into_iter().flatten() {
             let key = e["name"].as_str().unwrap_or_default();
             let (Some(x), Some(z)) = (e["position"]["x"].as_f64(), e["position"]["z"].as_f64()) else { continue };
-            let exit = Exit { id: key.into(), name: words.get(key).map_or(key, String::as_str).into(), who: e["faction"].as_str().unwrap_or("shared").into(), x, z };
+            let exit = Exit { id: key.into(), name: words.get(key).map_or(key, String::as_str).into(), who: e["faction"].as_str().unwrap_or("shared").into(), x, z, euros: e["transferItem"]["count"].as_u64().filter(|_| e["transferItem"]["item"] == MONEY[2].0) };
             // Both versions of a map have the same ones.
             if !all.iter().any(|a| a.name == exit.name && a.who == exit.who) {
                 all.push(exit);
@@ -529,9 +531,9 @@ fn exits_in(maps: &str, maps_en: &str) -> Option<HashMap<String, Vec<Exit>>> {
         for t in m["transits"].as_array().into_iter().flatten() {
             let key = t["description"].as_str().unwrap_or_default();
             // One without a name isn't in the game's list either.
-            let (Some(name), Some(x), Some(z)) = (words.get(key), t["position"]["x"].as_f64(), t["position"]["z"].as_f64()) else { continue };
+            let (Some(name), Some(x), Some(z)) = (words.get(key).filter(|n| *n != key), t["position"]["x"].as_f64(), t["position"]["z"].as_f64()) else { continue };
             if !all.iter().any(|a| a.name == *name) {
-                all.push(Exit { id: key.into(), name: name.clone(), who: "transit".into(), x, z });
+                all.push(Exit { id: key.into(), name: name.clone(), who: "transit".into(), x, z, euros: None });
             }
         }
     }
@@ -1304,7 +1306,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path) {
         let mut show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
-            let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, granted, list.as_deref()))).unwrap_or_default();
+            let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, log.mode == "PvpSeason", granted, list.as_deref()))).unwrap_or_default();
             if watch.put(Reading { ways, listed: list.is_some(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
                 // Dead or out: the page held for the raid goes, and the menu pages take turns.
                 held = let_go(panel);
@@ -1567,12 +1569,12 @@ mod tests {
     #[test]
     fn ways_out() {
         let maps = r#"{"data":{"maps":{
-            "a":{"id":"653e6760052c01c1c805532f","extracts":[{"name":"e1","faction":"pmc","position":{"x":1,"y":0,"z":2}},{"name":"e2","faction":"scav"}],"transits":[{"description":"t1","position":{"x":3,"y":0,"z":4}},{"description":"t2","position":{"x":3,"y":0,"z":4}}]},
+            "a":{"id":"653e6760052c01c1c805532f","extracts":[{"name":"e1","faction":"pmc","transferItem":{"item":"569668774bdc2da2298b4568","count":150},"position":{"x":1,"y":0,"z":2}},{"name":"e2","faction":"scav"}],"transits":[{"description":"t1","position":{"x":3,"y":0,"z":4}},{"description":"t2","position":{"x":3,"y":0,"z":4}}]},
             "b":{"id":"65b8d6f5cdde2479cb2a3125","extracts":[{"name":"e1","faction":"pmc","position":{"x":1,"y":0,"z":2}}]},
             "c":{"id":"new","extracts":[]}}}}"#;
         let all = exits_in(maps, r#"{"data":{"e1":"Old gate","t1":"Transit to Customs"}}"#).unwrap();
         assert_eq!(all.len(), 1);
-        assert_eq!(all["Ground Zero"], [Exit { id: "e1".into(), name: "Old gate".into(), who: "pmc".into(), x: 1.0, z: 2.0 }, Exit { id: "t1".into(), name: "Transit to Customs".into(), who: "transit".into(), x: 3.0, z: 4.0 }]);
+        assert_eq!(all["Ground Zero"], [Exit { id: "e1".into(), name: "Old gate".into(), who: "pmc".into(), x: 1.0, z: 2.0, euros: Some(150) }, Exit { id: "t1".into(), name: "Transit to Customs".into(), who: "transit".into(), x: 3.0, z: 4.0, euros: None }]);
     }
 
     #[test]

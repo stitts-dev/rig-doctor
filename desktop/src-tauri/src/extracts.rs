@@ -18,6 +18,8 @@ pub struct Way {
     pub z: Option<f64>,
     /// The game says it won't let this player out now.
     pub closed: bool,
+    /// What it takes to get out here, in a few words, as far as that is known.
+    pub needs: Option<String>,
 }
 
 /// A line of the game's list.
@@ -25,6 +27,75 @@ pub struct Way {
 pub struct Listed {
     name: String,
     closed: bool,
+    /// What the list says this player still lacks. It does so only near the exit.
+    missing: Option<String>,
+}
+
+const UN: &str = "UN not hostile";
+const LATER: &str = "Opens later";
+const CLIMB: &str = "Ice pick, cord, no armor";
+
+/// What the season's exits ask for, by the game's own names for them. The public data doesn't have
+/// it, so this is from players' reports of patch 1.4.0 (26 December 2026). An exit not here has
+/// nothing known to say.
+const SEASON: &[(&str, &str)] = &[
+    ("ex_customs_pmc_trailerpark", "GPS"),
+    ("ex_customs_pmc_zb1011", LATER),
+    ("ex_customs_pmc_zb1013", "Power on, maybe its key"),
+    ("ex_customs_pmc_rail_milbase", "Solo, opens at 25:00"),
+    ("ex_customs_pmc_crossroads", UN),
+    ("ex_customs_pmc_auto_UN", UN),
+    ("ex_interchange_pmc_north_vent", "Solo, no backpack"),
+    ("ex_interchange_pmc_railway", "Opens at 25:00"),
+    ("ex_interchange_pmc_saferoom", "Close the door"),
+    ("ex_interchange_pmc_emercom", UN),
+    ("ex_interchange_pmc_auto_UN", UN),
+    ("Outskirts", "GPS"),
+    ("UN Roadblock", UN),
+    ("South V-Ex_UN", UN),
+    ("ZB-016", LATER),
+    ("RUAF Gate", "Opens later, maybe solo"),
+    ("woods_secret_minefield", "1 mine"),
+    ("ex_groundzero_pmc_underground_vent", "No backpack, maybe solo"),
+    ("Nakatani_stairs_free_exit", "Endurance 5"),
+    ("Unity_free_exit", "Opens at 15:00"),
+    ("Sandbox_VExit_UN", UN),
+    ("Tunnel", "Intellect 7"),
+    ("Road_at_railbridge", "Opens at 35:00"),
+    ("Pier Boat", LATER),
+    ("RedRebel_alp", CLIMB),
+    ("Road to Customs", UN),
+    ("Shorl_V-Ex_UN", UN),
+    ("E2_vent", "No backpack"),
+    ("E1", LATER),
+    ("E4", LATER),
+    ("E7", UN),
+    ("E7_car_UN", UN),
+    ("Shorl_free_vent", "No backpack"),
+    ("Alpinist_light", CLIMB),
+    ("Coastal_South_Road", LATER),
+    ("EXFIL_Train", LATER),
+    ("Nothern_Checkpoint", UN),
+    ("V-Ex_light_UN", UN),
+];
+
+/// What an exit asks for. A Scav's often has a PMC's name and asks for nothing.
+fn needs(e: &Exit, season: bool) -> Option<String> {
+    let known = SEASON.iter().find(|(id, _)| season && e.who != "scav" && *id == e.id).map(|(_, n)| n.to_string());
+    let flare = e.name.contains("(Flare)").then(|| "Green flare".to_string());
+    let fee = e.euros.map(|n| format!("\u{20ac}{n}"));
+    let all: Vec<String> = [known, flare, fee].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| all.join(", "))
+}
+
+/// What a line under an exit says is lacking: "You need GPS in order to extract here (1)".
+fn missing(line: &str) -> Option<String> {
+    if line.to_lowercase().contains("backpack is too") {
+        return Some("Backpack too big".into());
+    }
+    let (what, rest) = line.trim().strip_prefix("You need ")?.split_once(" in order")?;
+    let level = rest.split_once('(').and_then(|(_, n)| n.split_once(')')).map_or("", |(n, _)| n);
+    Some(if level.is_empty() || level == "1" { format!("Missing {what}") } else { format!("Missing {what} {level}") })
 }
 
 /// A name as text recognition can be compared: letters and digits, with the ones it mixes up made one.
@@ -67,11 +138,13 @@ fn listed(lines: &[String]) -> Option<Vec<Listed>> {
         let is_code = (word.starts_with("exf") && (6..=8).contains(&word.len())) || (word.starts_with("trans1t") && word.len() > 7);
         let name = if is_code { rest } else { line.trim() };
         if (is_code || code) && name.chars().any(char::is_alphabetic) {
-            names.push(Listed { name: name.to_string(), closed: false });
+            names.push(Listed { name: name.to_string(), closed: false, missing: None });
             code = false;
         } else if let (Some(above), true) = (names.last_mut(), word == "h0st11e") {
             // "Hostile to UN Force", under the exit they guard. Unasked for, it says "Not hostile".
             above.closed = true;
+        } else if let (Some(above), Some(what)) = (names.last_mut(), missing(line)) {
+            above.missing = Some(what);
         } else {
             // The compass shows a code too, with no name after it.
             code = is_code;
@@ -81,10 +154,11 @@ fn listed(lines: &[String]) -> Option<Vec<Listed>> {
 }
 
 /// The ways out of a raid: the listed ones when the list has been read, else every one this side
-/// may have. `granted` are the Scav exits the logs say this PMC was given.
-pub fn ways(exits: &[Exit], scav: bool, granted: &[String], listed: Option<&[Listed]>) -> Vec<Way> {
+/// may have. `granted` are the Scav exits the logs say this PMC was given. `season` is whether the
+/// season's own rules for exits hold.
+pub fn ways(exits: &[Exit], scav: bool, season: bool, granted: &[String], listed: Option<&[Listed]>) -> Vec<Way> {
     let mine = |e: &Exit| e.who == "shared" || if scav { e.who == "scav" } else { e.who != "scav" || granted.contains(&e.id) };
-    let way = |e: &Exit| Way { name: e.name.clone(), who: e.who.clone(), x: Some(e.x), z: Some(e.z), closed: false };
+    let way = |e: &Exit| Way { name: e.name.clone(), who: e.who.clone(), x: Some(e.x), z: Some(e.z), closed: false, needs: needs(e, season) };
     let mut out: Vec<Way> = Vec::new();
     let mut add = |w: Way| {
         let near = |a: Option<f64>, b: Option<f64>| a.zip(b).is_none_or(|(a, b)| (a - b).abs() < 30.0);
@@ -96,17 +170,20 @@ pub fn ways(exits: &[Exit], scav: bool, granted: &[String], listed: Option<&[Lis
         exits.iter().filter(|e| mine(e)).for_each(|e| add(way(e)));
         return out;
     };
-    for Listed { name, closed } in listed {
+    for Listed { name, closed, missing } in listed {
         let (read, closed) = (plain(name), *closed);
         let off = |e: &&Exit| apart(&read, &plain(&e.name));
         let best = exits.iter().map(|e| off(&e)).min().filter(|d| *d <= (read.chars().count() / 4).max(1));
         let found: Vec<&Exit> = exits.iter().filter(|e| Some(off(e)) == best).collect();
         if found.is_empty() {
-            add(Way { name: name.clone(), who: "shared".into(), x: None, z: None, closed });
+            add(Way { name: name.clone(), who: "shared".into(), x: None, z: None, closed, needs: missing.clone() });
         }
         // The list is right even where the data has the exit down for the other side.
         let own = found.iter().any(|e| mine(e));
-        found.into_iter().filter(|e| !own || mine(e)).for_each(|e| add(Way { closed, ..way(e) }));
+        found.into_iter().filter(|e| !own || mine(e)).for_each(|e| {
+            let w = way(e);
+            add(Way { closed, needs: missing.clone().or(w.needs), ..w });
+        });
     }
     out
 }
@@ -239,7 +316,7 @@ mod tests {
     use super::*;
 
     fn exit(id: &str, name: &str, who: &str, x: f64) -> Exit {
-        Exit { id: id.into(), name: name.into(), who: who.into(), x, z: 0.0 }
+        Exit { id: id.into(), name: name.into(), who: who.into(), x, z: 0.0, euros: None }
     }
 
     /// Interchange, as the public data has it.
@@ -280,7 +357,7 @@ mod tests {
     fn the_list_is_read_from_a_real_picture() {
         let list = listed(&lines(READ)).unwrap();
         assert_eq!(list.len(), 10);
-        let all = ways(&mall(), false, &["s_rail".into()], Some(&list));
+        let all = ways(&mall(), false, false, &["s_rail".into()], Some(&list));
         // The PMC's Railway Exfil and the Scav's are two, as in the game's list.
         assert_eq!(names(&all), ["UN Power Station V-Ex", "Roadside Pipeline", "Exit to Railway", "Saferoom Exfil", "UN Checkpoint", "Railway Exfil", "Railway Exfil", "Path to River (Flare)", "Transit to Customs", "Transit to Streets of Tarkov"]);
         assert!(all.iter().all(|w| w.x.is_some()));
@@ -290,14 +367,29 @@ mod tests {
     fn codes_and_lost_letters_find_their_exit() {
         let read = "EXFILØ2 ZB-1Ø13\nEXFILØ3 ZB-IØII\nEXFILØ4 Checkpoint\nEXFILØ8 Gate Near Medblock\n313m\nEXFILØ5\n16:15\n00XX0 I pvp";
         let customs = [("ZB-1011", "pmc"), ("ZB-1012", "pmc"), ("ZB-1013", "pmc"), ("Reserve Checkpoint", "scav"), ("UN Checkpoint", "pmc"), ("Gate Near Medblock", "scav")].map(|(n, w)| exit(n, n, w, 0.0));
-        assert_eq!(names(&ways(&customs, false, &[], listed(&lines(read)).as_deref())), ["ZB-1013", "ZB-1011", "UN Checkpoint", "Gate Near Medblock"]);
+        assert_eq!(names(&ways(&customs, false, false, &[], listed(&lines(read)).as_deref())), ["ZB-1013", "ZB-1011", "UN Checkpoint", "Gate Near Medblock"]);
     }
 
     #[test]
     fn an_exit_whose_guards_are_hostile_is_closed() {
-        let shut: Vec<String> = ways(&mall(), false, &[], listed(&lines(&READ.replace("Not hostile", "Hostile"))).as_deref()).into_iter().filter(|w| w.closed).map(|w| w.name).collect();
+        let shut: Vec<String> = ways(&mall(), false, false, &[], listed(&lines(&READ.replace("Not hostile", "Hostile"))).as_deref()).into_iter().filter(|w| w.closed).map(|w| w.name).collect();
         assert_eq!(shut, ["UN Power Station V-Ex", "UN Checkpoint"]);
-        assert!(!ways(&mall(), false, &[], listed(&lines(READ)).as_deref()).iter().any(|w| w.closed));
+        assert!(!ways(&mall(), false, false, &[], listed(&lines(READ)).as_deref()).iter().any(|w| w.closed));
+    }
+
+    #[test]
+    fn what_an_exit_asks_for() {
+        let park = exit("ex_customs_pmc_trailerpark", "Trailer Park", "pmc", 0.0);
+        let car = Exit { euros: Some(150), ..exit("ex_customs_pmc_auto_UN", "UN Dorms V-Ex", "pmc", 0.0) };
+        assert_eq!((needs(&park, true).as_deref(), needs(&park, false)), (Some("GPS"), None), "only the season asks");
+        assert_eq!((needs(&car, true).as_deref(), needs(&car, false).as_deref()), (Some("UN not hostile, \u{20ac}150"), Some("\u{20ac}150")));
+        assert_eq!(needs(&exit("x", "Railroad Passage (Flare)", "pmc", 0.0), false).as_deref(), Some("Green flare"));
+        assert_eq!(needs(&exit("Outskirts", "Outskirts", "scav", 0.0), true), None);
+        // Near the exit the game says itself what is lacking.
+        let read = lines("EXFILØ5 Trailer Park\nYou need GPS in order to extract here (1)\nEXFILØ6 Tunnel\nYou need Intellect in order to extract here (7)\nEXFILØ7 Sewer River\nYour backpack is too big (0)");
+        let said: Vec<_> = listed(&read).unwrap().into_iter().map(|l| l.missing.unwrap()).collect();
+        assert_eq!(said, ["Missing GPS", "Missing Intellect 7", "Backpack too big"]);
+        assert_eq!(ways(&[park], false, true, &[], listed(&read[..2]).as_deref())[0].needs.as_deref(), Some("Missing GPS"));
     }
 
     #[test]
@@ -308,15 +400,15 @@ mod tests {
 
     #[test]
     fn an_exit_the_data_lacks_is_named_without_a_place() {
-        let all = ways(&mall(), false, &[], Some(&[Listed { name: "Brand New Tunnel".into(), closed: false }]));
-        assert_eq!(all, [Way { name: "Brand New Tunnel".into(), who: "shared".into(), x: None, z: None, closed: false }]);
+        let all = ways(&mall(), false, false, &[], Some(&[Listed { name: "Brand New Tunnel".into(), closed: false, missing: None }]));
+        assert_eq!(all, [Way { name: "Brand New Tunnel".into(), who: "shared".into(), x: None, z: None, closed: false, needs: None }]);
     }
 
     #[test]
     fn unread_every_exit_of_the_side_counts_and_the_scav_ones_a_pmc_was_given() {
-        let pmc = ways(&mall(), false, &["s_plant".into()], None);
+        let pmc = ways(&mall(), false, false, &["s_plant".into()], None);
         assert!(names(&pmc).contains(&"Power plant transformer") && !names(&pmc).contains(&"Emercom Checkpoint") && names(&pmc).contains(&"Transit to Customs"));
-        assert_eq!(names(&ways(&mall(), true, &[], None)), ["Railway Exfil", "Power plant transformer", "Scav Camp (Co-Op)", "Emercom Checkpoint", "Roadside Pipeline"]);
+        assert_eq!(names(&ways(&mall(), true, false, &[], None)), ["Railway Exfil", "Power plant transformer", "Scav Camp (Co-Op)", "Emercom Checkpoint", "Roadside Pipeline"]);
     }
 
     #[test]

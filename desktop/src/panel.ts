@@ -55,7 +55,7 @@ interface Tarkov {
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
   view: { map: string | null; quest: string | null; floor: number; zoom: number; quests: boolean };
   /** The ways out of the raid that is on. One the public data lacks has no place. */
-  ways: { name: string; who: string; x: number | null; z: number | null; closed: boolean }[];
+  ways: { name: string; who: string; x: number | null; z: number | null; closed: boolean; needs: string | null }[];
   /** Whether they are the game's own list, and not every one there could be. */
   listed: boolean;
 }
@@ -297,18 +297,21 @@ function setNames(ways: { name: HTMLElement; x: number; y: number }[], goals: Bo
   for (const e of seen) {
     const [w, h] = [e.name.offsetWidth, e.name.offsetHeight];
     // Names slide along the edge rather than run off it.
-    const x = Math.max(3, Math.min(bw - w - 3, e.x - w / 2));
-    const y = Math.max(3, Math.min(bh - h - 3, e.y - h / 2));
-    const sides: [number, number][] = [[x, e.y + 10], [x, e.y - h - 10], [e.x + 12, y], [e.x - w - 12, y], [e.x + 6, e.y + 10], [e.x - w - 6, e.y + 10], [e.x + 6, e.y - h - 10], [e.x - w - 6, e.y - h - 10]];
-    const covered = ([l, t]: [number, number]): number => {
-      const [r, b] = [l + w, t + h];
-      const off = l < 2 || t < 2 || r > bw - 2 || b > bh - 2 ? 1e6 : 0;
-      return taken.reduce((sum, [tl, tt, tr, tb]) => sum + Math.max(0, Math.min(r, tr) - Math.max(l, tl)) * Math.max(0, Math.min(b, tb) - Math.max(t, tt)), off);
-    };
-    const [l, t] = sides.reduce((a, b) => (covered(b) < covered(a) ? b : a));
+    const fit = ([l, t]: [number, number]): [number, number] => [Math.max(3, Math.min(bw - w - 3, l)), Math.max(3, Math.min(bh - h - 3, t))];
+    // Closest first: under and over the square, then beside it, then a little farther away.
+    const sides = [10, 26].flatMap((d): [number, number][] => [
+      ...[-w / 2, -8, 8 - w].flatMap((x): [number, number][] => [[e.x + x, e.y + d], [e.x + x, e.y - h - d]]),
+      ...[-h / 2, 0, -h].flatMap((y): [number, number][] => [[e.x + d + 2, e.y + y], [e.x - w - d - 2, e.y + y]]),
+    ]);
+    const free = ([l, t]: [number, number]): boolean => taken.every(([tl, tt, tr, tb]) => l >= tr + 2 || l + w <= tl - 2 || t >= tb || t + h <= tt);
+    const at = sides.map(fit).find(free);
+    // With no room, only the square: the list beside the map or a closer look names it.
+    e.name.hidden = !at;
+    if (!at) continue;
+    const [l, t] = at;
     taken.push([l, t, l + w, t + h]);
     // Measured from the square's own corner.
-    Object.assign(e.name.style, { left: `${l - e.x + e.name.parentElement!.offsetWidth / 2}px`, top: `${t - e.y + e.name.parentElement!.offsetHeight / 2}px` });
+    Object.assign(e.name.style, { left: `${l - e.x + e.name.parentElement!.clientWidth / 2}px`, top: `${t - e.y + e.name.parentElement!.clientHeight / 2}px` });
   }
 }
 
@@ -366,20 +369,22 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
     text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "Press O twice in the raid to see only yours." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
   }
   // The game's list in its own order, or until it is read, the Scav exits the logs say a PMC was given.
-  const rows = view.quests || !mine ? [] : listed ? all : all.filter((e) => e.who === "scav" && !raid.scav);
-  $("mapWays").hidden = !$("mapWays").textContent;
+  const rows = view.quests || !mine ? [] : open.filter((e) => e.who !== "transit" && (listed || (e.who === "scav" && !raid.scav)));
+  const transits = listed && mine && !view.quests ? open.filter((e) => e.who === "transit").map((e) => e.name.replace(/^Transit to /, "")) : [];
 
+  $("mapWays").hidden = !$("mapWays").textContent;
   $("mapGoals").classList.toggle("ways", rows.length > 0);
   $("mapGoals").replaceChildren(
     ...rows.map((e) => {
       const li = document.createElement("li");
-      li.textContent = e.name.replace(/^Transit to /, "To ");
-      const closed = "closed" in e && e.closed;
-      li.classList.toggle("closed", closed);
-      if (closed) li.append(Object.assign(document.createElement("b"), { textContent: "Closed" }));
-      if (e.who === "scav" && !raid?.scav) li.append(Object.assign(document.createElement("b"), { textContent: "Scav" }));
+      li.textContent = e.name.replace(" (Flare)", "");
+      li.classList.toggle("closed", e.closed);
+      // A line under it: that it is closed, or what it asks for.
+      const under = e.closed ? "Closed, UN hostile" : [e.who === "scav" && !raid?.scav ? "Your Scav extract" : "", e.needs].filter(Boolean).join(", ");
+      if (under) li.append(Object.assign(document.createElement("small"), { textContent: under }));
       return li;
     }),
+    ...(transits.length ? [Object.assign(document.createElement("li"), { className: "transits", textContent: `Transits: ${transits.join(", ")}` })] : []),
     ...numbered.slice(from, from + SIDE_ROWS).map((n, i) => {
       const li = document.createElement("li");
       const b = document.createElement("b");
@@ -430,15 +435,17 @@ function renderMap({ raid, needs, view, ways: open, listed }: Tarkov): void {
       at.y = Math.max(8, Math.min(bh - 8, at.y));
       Object.assign(el.style, { left: `${at.x - left}px`, top: `${at.y - top}px` });
     }
-    return { el, name, ...at };
+    return { el, name, who: e.who, ...at };
   });
   $("mapMarks").replaceChildren(
     ...ways.map((e) => e.el),
     ...spots.map((s) => put(s === goal ? "goal at" : "goal", s.x, s.z, String(s.i + 1))),
   );
 
+  // The PMC's own names get their place first.
+  const rank = ["pmc", "shared", "scav", "transit"];
   if (!view.quests) setNames(
-    ways,
+    ways.sort((a, b) => rank.indexOf(a.who) - rank.indexOf(b.who)),
     spots.map((s): Box => {
       const [u, v] = place(map, s.x, s.z);
       const [x, y] = [left + u * w, top + v * h];
