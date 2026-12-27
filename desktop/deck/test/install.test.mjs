@@ -24,6 +24,7 @@ test("scene_places_every_key", () => {
   assert.equal(Actions["4,2"].UUID, "com.rigdoctor.deck.power");
   assert.equal(Actions["2,2"].UUID, "com.rigdoctor.deck.route");
   assert.equal(Actions["4,1"].UUID, "com.rigdoctor.deck.grid");
+  assert.equal(Actions["4,0"].UUID, "com.rigdoctor.deck.snip", "a pressed shortcut never reaches Windows from League");
   assert.equal(new Set(Object.values(Actions).map((a) => a.ActionID)).size, 18);
 });
 

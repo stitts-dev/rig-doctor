@@ -283,6 +283,17 @@ impl App {
         Ok(json!({ "ok": true }))
     }
 
+    /// Opens Windows' own snipping overlay by its address. League drops a Win+Shift+S that a program
+    /// pressed, so the shortcut never reached Windows while it was in front.
+    fn snip(&self) -> Result<Value, String> {
+        use tauri_plugin_opener::OpenerExt;
+        if !cfg!(windows) {
+            return Err("Only on Windows.".into());
+        }
+        self.app.opener().open_url("ms-screenclip:", None::<&str>).map_err(|e| e.to_string())?;
+        Ok(json!({ "ok": true }))
+    }
+
     /// Has Claude pick a chart, on a thread of its own, and brings its page up meanwhile.
     fn visual(&self) -> Result<Value, String> {
         let panel = self.app.state::<Arc<Panel>>().inner().clone();
@@ -437,6 +448,7 @@ impl Host for App {
             "/overlay" => crate::desk::toggle_overlay().map(|on| json!({ "ok": true, "on": on })),
             "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
             "/clip/stop" => crate::desk::stop_replay().map(|_| json!({ "ok": true })),
+            "/snip" => self.snip(),
             "/globe" => crate::wallpaper::wallpaper_set(self.app.clone(), !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
             "/work" => crate::desk::toggle_work(&self.work).map(|_| json!({ "ok": true })),
             _ => return None,

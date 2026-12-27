@@ -53,6 +53,23 @@
       ]
     },
     {
+      "UUID": "com.rigdoctor.deck.snip",
+      "Icon": "icons/plugin.png",
+      "Name": "Snip",
+      "Tooltip": "Pick a part of the screen to copy and save, over a game too.",
+      "States": [
+        {
+          "Image": "icons/plugin.png"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
+    },
+    {
       "UUID": "com.rigdoctor.deck.hw",
       "Icon": "icons/plugin.png",
       "Name": "GPU / CPU",

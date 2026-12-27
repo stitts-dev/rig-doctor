@@ -10,7 +10,7 @@ const { face, action } = globalThis.Keys;
 const KINDS = JSON.parse(fs.readFileSync(new URL("../com.rigdoctor.deck.sdPlugin/manifest.json", import.meta.url), "utf8")).Actions.map((a) => a.UUID.split(".").pop());
 const LAYOUTS = ["split", "main", "grid", "undo"];
 /** Keys that do a thing and never say anything else. */
-const PLAIN = [...LAYOUTS, "back"];
+const PLAIN = [...LAYOUTS, "back", "snip"];
 
 const state = {
   hw: { gpu_c: 34, cpu_pct: 10.2, hot: false },
@@ -89,6 +89,7 @@ test("actions", () => {
   assert.equal(action("clip", 600), "/clip/stop");
   assert.equal(action("overlay", 5000), "/overlay", "a key with no hold does its press");
   assert.equal(action("split", 0), "/arrange/split");
+  assert.equal(action("snip", 0), "/snip");
   assert.equal(action("other", 0), null);
 });
 
