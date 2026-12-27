@@ -3,8 +3,9 @@
 // machine; a number that can't be read shows as a dash, never as a guess.
 //
 // The display has no touch, so nothing here waits for input: pages change by themselves, and a
-// problem (the line going down, the GPU running hot) brings its own page to the front.
+// problem (the line going down, the GPU running hot, a game crashing) brings its own page to the front.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { floorName, floorPicture, icon, photo, place, shape } from "./tarkov-map";
 
 interface Line {
@@ -53,6 +54,16 @@ interface Tarkov {
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
   view: { map: string | null; quest: string | null; floor: number; zoom: number };
 }
+interface Crash {
+  game: string;
+  at: string;
+  cause: "memory" | "driver" | "froze" | "crashed";
+  module: string | null;
+  times: number;
+  memory: { used_gb: number; limit_gb: number; top: [string, number][] } | null;
+  gpu_c: number | null;
+  pinned: boolean;
+}
 interface Snapshot {
   mode: "idle" | "game";
   game: string | null;
@@ -62,20 +73,24 @@ interface Snapshot {
   cpu_pct: number;
   ram_used_gb: number;
   ram_total_gb: number;
+  /** Memory programs have asked for, against RAM and page file together. */
+  commit_gb: number;
+  commit_limit_gb: number;
   gpu: Gpu | null;
   down_mbps: number;
   up_mbps: number;
   ingame: InGame | null;
   /** Set while Escape from Tarkov runs. */
   tarkov: Tarkov | null;
+  crash: Crash | null;
   /** The page a deck key is holding, or null while pages change by themselves. */
   hold: Page | null;
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history";
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash";
 const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
-const PAGES: Page[] = ["clock", "net", "sys", ...TARKOV_PAGES];
+const PAGES: Page[] = ["clock", "net", "sys", "crash", ...TARKOV_PAGES];
 type Mode = Snapshot["mode"] | "raid" | "hideout";
 
 /** Pages each mode moves through, with how long each stays up, in seconds. */
@@ -90,6 +105,8 @@ const ROTATION: Record<Mode, [Page, number][]> = {
 const STALE_MS = 5000;
 /** GPU temperature that brings the hardware page forward. */
 const GPU_HOT_C = 85;
+/** How long a crash stays up by itself. */
+const CRASH_MS = 180_000;
 /** Rows of a long list that fit at once, and how long each set of them stays up, in seconds. */
 const ROWS = 3;
 const ROWS_S = 8;
@@ -159,7 +176,8 @@ function advance(snap: Snapshot | null): void {
     stepStarted = Date.now();
   }
   const pages = rotation.map(([p]) => p);
-  const pinned: Page | null = snap && !snap.line.online ? "net" : snap?.gpu && snap.gpu.temp_c >= GPU_HOT_C ? "sys" : null;
+  const crash = snap?.crash?.pinned && Date.now() - Date.parse(snap.crash.at) < CRASH_MS;
+  const pinned: Page | null = crash ? "crash" : snap && !snap.line.online ? "net" : snap?.gpu && snap.gpu.temp_c >= GPU_HOT_C ? "sys" : null;
   // Tarkov can close while a deck key holds one of its pages.
   const hold = snap?.hold && (snap.tarkov || !TARKOV_PAGES.includes(snap.hold)) ? snap.hold : null;
   show(pinned ?? hold ?? rotation[step][0], pages);
@@ -537,6 +555,36 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
   );
 }
 
+const CAUSES: Record<Crash["cause"], [string, string]> = {
+  memory: ["Out of memory", "Windows had no memory left to give the game."],
+  driver: ["Driver reset", "The graphics driver stopped and restarted."],
+  froze: ["Froze", "The game stopped answering and was closed."],
+  crashed: ["Crashed", "No sign of a memory or graphics driver problem."],
+};
+
+/** The numbers behind a crash. When memory ran out, those are who held it. */
+function renderCrash(c: Crash): void {
+  const at = new Date(c.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (shown === "crash") text("ctx", c.game);
+  text("crashLabel", c.times > 1 ? `${at} · ${c.times} times in 24 hours` : at);
+  text("crashCause", CAUSES[c.cause][0]);
+  text("crashNote", CAUSES[c.cause][1]);
+  const cells: [string, string][] = c.memory
+    ? [["All programs", `${Math.round(c.memory.used_gb)} / ${Math.round(c.memory.limit_gb)} GB`], ...c.memory.top.map(([name, gb]): [string, string] => [name, `${gb.toFixed(1)} GB`])].slice(0, 3) as [string, string][]
+    : [["In", c.module ?? DASH], ["GPU before it", c.gpu_c == null ? DASH : `${c.gpu_c}°C`]];
+  const html = JSON.stringify(cells);
+  const box = $("crashCells");
+  if (box.dataset.cells === html) return;
+  box.dataset.cells = html;
+  box.replaceChildren(
+    ...cells.map(([name, value]) => {
+      const cell = Object.assign(document.createElement("div"), { className: "cell" });
+      cell.append(Object.assign(document.createElement("span"), { className: "label", textContent: name }), Object.assign(document.createElement("b"), { textContent: value }));
+      return cell;
+    }),
+  );
+}
+
 function render(snap: Snapshot): void {
   const { line, gpu, ingame } = snap;
   const idle = snap.mode === "idle" && !snap.tarkov;
@@ -544,6 +592,7 @@ function render(snap: Snapshot): void {
   // Header and footer: what the panel is reacting to.
   text("ctx", idle ? (shown === "clock" ? dateLine() : (snap.focus ?? "Desktop")) : (snap.tarkov ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
   if (snap.tarkov) renderTarkov(snap.tarkov, snap);
+  if (snap.crash) renderCrash(snap.crash);
   text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
 
   // Clock page strip.
@@ -601,15 +650,21 @@ function render(snap: Snapshot): void {
   bar("cpuBar", snap.cpu_pct / 100, snap.cpu_pct >= 90);
   text("cpuText", `${Math.round(snap.cpu_pct)}%`);
   text("ram", `${snap.ram_used_gb.toFixed(1)} / ${Math.round(snap.ram_total_gb)} GB`);
+  text("commit", snap.commit_limit_gb ? `${snap.commit_gb.toFixed(1)} / ${Math.round(snap.commit_limit_gb)} GB` : DASH);
 }
 
 // ---------- polling ----------
 
 let busy = false;
+let again = false;
 let last: Snapshot | null = null;
 
 async function poll(): Promise<void> {
-  if (busy) return;
+  // A key pressed while an answer is on its way may not be in it.
+  if (busy) {
+    again = true;
+    return;
+  }
   busy = true;
   try {
     const snap = await invoke<Snapshot>("panel_snapshot", { shown });
@@ -627,9 +682,14 @@ async function poll(): Promise<void> {
     text("ctx", shown === "clock" ? dateLine() : "Rig Doctor");
     text("note", "Waiting for data");
   }
+  if (again) {
+    again = false;
+    void poll();
+  }
 }
 
 show("clock", ROTATION.idle.map(([p]) => p));
 text("ctx", dateLine());
 void poll();
 setInterval(() => void poll(), 1000);
+void listen("panel:look", () => void poll());

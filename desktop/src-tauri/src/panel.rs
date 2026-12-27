@@ -43,6 +43,8 @@ const GAME_HOLD: Duration = Duration::from_secs(20);
 const MINI_MAX: (u32, u32) = (1280, 800);
 /// An unknown fullscreen app counts as a game only while the GPU is at least this busy.
 const GAME_GPU_PCT: u32 = 30;
+/// What the mini screen listens for: a key asked for something else to be shown.
+pub const LOOK: &str = "panel:look";
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Line {
@@ -92,6 +94,10 @@ pub struct Snapshot {
     pub cpu_pct: f64,
     pub ram_used_gb: f64,
     pub ram_total_gb: f64,
+    /// All the memory programs have asked for, and the most Windows can give out: RAM and page file
+    /// together. Games crash when the first reaches the second, however much RAM looks free.
+    pub commit_gb: f64,
+    pub commit_limit_gb: f64,
     /// None when there is no NVIDIA GPU or its tool can't be run.
     pub gpu: Option<Gpu>,
     pub down_mbps: f64,
@@ -99,6 +105,8 @@ pub struct Snapshot {
     pub ingame: Option<InGame>,
     /// Set while Escape from Tarkov runs, in front or not.
     pub tarkov: Option<crate::tarkov::Tarkov>,
+    /// The last time a game crashed while the app ran.
+    pub crash: Option<crate::crash::Crash>,
     /// The page a deck key is holding on screen. None while the pages change by themselves.
     pub hold: Option<Page>,
     /// Milliseconds since the sampler last finished a pass. Large means the numbers are stale.
@@ -119,6 +127,7 @@ pub enum Page {
     Map,
     Quest,
     History,
+    Crash,
 }
 
 impl Page {
@@ -151,6 +160,9 @@ pub struct Panel {
     pub hold: Mutex<Option<Page>>,
     /// The page the panel last said it was showing.
     pub shown: Mutex<Page>,
+    /// The process id of the last game that had focus.
+    pub playing: Mutex<Option<u32>>,
+    pub crash: Mutex<Option<crate::crash::Crash>>,
 }
 
 // ---------- pure parts ----------
@@ -292,6 +304,12 @@ pub fn running_game() -> Option<String> {
     win::programs().into_iter().find_map(|(pid, exe)| is_game(&exe, win::path_of(pid).as_deref(), false, None).then(|| game_name(&exe, "")))
 }
 
+/// Whether the program with this process id still runs.
+#[cfg(windows)]
+pub fn running(pid: u32) -> bool {
+    win::programs().iter().any(|(p, _)| *p == pid)
+}
+
 /// Where a running program was started from, by its file name. None when it isn't running.
 #[cfg(windows)]
 pub fn program_path(exe: &str) -> Option<String> {
@@ -357,6 +375,7 @@ pub fn read(panel: &Panel) -> Result<Snapshot, String> {
     let mut snap = panel.snap.lock().map_err(|e| e.to_string())?.clone();
     snap.age_ms = panel.ticked.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_millis() as u64);
     snap.hold = *panel.hold.lock().map_err(|e| e.to_string())?;
+    snap.crash = panel.crash.lock().map_err(|e| e.to_string())?.clone();
     Ok(snap)
 }
 
@@ -475,6 +494,8 @@ pub fn start(app: &AppHandle) {
     {
         let sampler = panel.clone();
         std::thread::spawn(move || win::sample_loop(sampler));
+        let crashes = panel.clone();
+        std::thread::spawn(move || crate::crash::follow(crashes));
         let app = app.clone();
         std::thread::spawn(move || loop {
             if let Err(e) = place(&app, &panel) {
@@ -552,6 +573,7 @@ mod win {
     use std::sync::atomic::Ordering;
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 
     #[repr(C)]
@@ -769,6 +791,17 @@ mod win {
         }
     }
 
+    /// Memory asked for and the most there is to give, in bytes.
+    fn commit() -> (f64, f64) {
+        let size = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+        // SAFETY: the struct is plain numbers, a live local, and the call is told its size.
+        unsafe {
+            let mut p: PERFORMANCE_INFORMATION = std::mem::zeroed();
+            K32GetPerformanceInfo(&mut p, size);
+            ((p.CommitTotal * p.PageSize) as f64, (p.CommitLimit * p.PageSize) as f64)
+        }
+    }
+
     fn read_gpu() -> Option<Gpu> {
         let text = crate::run_capture("nvidia-smi", &["--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]).ok()?;
         parse_gpu(&text)
@@ -858,6 +891,7 @@ mod win {
                             games.clear();
                         }
                         games.insert(fg.pid);
+                        *panel.playing.lock().unwrap() = Some(fg.pid);
                         last_game = Some((game_name(&exe, &fg.title), crate::platform::is_league_game(&exe), Instant::now()));
                     }
                     focus = Some(exe.trim_end_matches(".exe").to_string());
@@ -865,6 +899,7 @@ mod win {
             }
             let game = last_game.as_ref().filter(|(_, _, seen)| seen.elapsed() < GAME_HOLD);
 
+            let (commit, commit_limit) = commit();
             let snap = Snapshot {
                 mode: if game.is_some() { "game" } else { "idle" }.into(),
                 game: game.map(|(name, _, _)| name.clone()),
@@ -874,11 +909,14 @@ mod win {
                 cpu_pct: round1(sys.global_cpu_usage() as f64),
                 ram_used_gb: round1(sys.used_memory() as f64 / GIB),
                 ram_total_gb: round1(sys.total_memory() as f64 / GIB),
+                commit_gb: round1(commit / GIB),
+                commit_limit_gb: round1(commit_limit / GIB),
                 gpu: gpu.clone(),
                 down_mbps: round1(down as f64 * 8.0 / 1e6 / secs),
                 up_mbps: round1(up as f64 * 8.0 / 1e6 / secs),
                 ingame: None,
                 tarkov: None,
+                crash: None,
                 hold: None,
                 age_ms: 0,
             };

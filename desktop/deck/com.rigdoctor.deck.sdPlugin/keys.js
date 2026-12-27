@@ -74,7 +74,8 @@
       case "hw": {
         const h = state?.hw;
         if (!h) return none("chip");
-        return h.hot ? key("chip", "GPU hot", { alert: true }) : key("chip", "Hardware");
+        const trouble = h.crashed ? "Crashed" : h.low ? "Memory low" : h.hot ? "GPU hot" : null;
+        return key("chip", trouble ?? "Hardware", { alert: !!trouble });
       }
       case "panel": {
         const p = state?.panel;
@@ -144,5 +145,8 @@
     return (heldMs >= HOLD_MS && HOLD[kind]) || PRESS[kind] || null;
   }
 
-  globalThis.Keys = { face, action };
+  /** Whether a key does the same however long it is pressed, so it needn't wait to be let go. */
+  const instant = (kind, state) => action(kind, 0, state) === action(kind, HOLD_MS, state);
+
+  globalThis.Keys = { face, action, instant };
 })();

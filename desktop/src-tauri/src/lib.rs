@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub mod arrange;
 pub mod billing;
+pub mod crash;
 pub mod deaths;
 pub mod deck;
 pub mod desk;

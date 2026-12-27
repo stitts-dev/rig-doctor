@@ -50,7 +50,15 @@
         <div class="row">
           <div class="cell"><span class="label">VRAM</span><b id="vram">–</b></div>
           <div class="cell"><span class="label">RAM</span><b id="ram">–</b></div>
+          <div class="cell"><span class="label">RAM + pagefile</span><b id="commit">–</b></div>
         </div>
+      </section>
+
+      <section class="page" id="page-crash" aria-hidden="true">
+        <div class="label" id="crashLabel">Crash</div>
+        <div class="big" id="crashCause">–</div>
+        <p id="crashNote"></p>
+        <div class="row" id="crashCells"></div>
       </section>
 
       <section class="page" id="page-raid" aria-hidden="true">

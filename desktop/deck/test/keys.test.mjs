@@ -53,6 +53,8 @@ test("faces", () => {
   assert.equal(ping({ ms: null, online: true, alert: true })[1], "Lost");
   assert.equal(ping({ ms: 90, online: true, alert: true })[1], "Spike");
   assert.deepEqual(look("hw", { hw: { hot: true } }), ["chip", "GPU hot", true, false]);
+  assert.deepEqual(look("hw", { hw: { hot: true, low: true } }), ["chip", "Memory low", true, false]);
+  assert.deepEqual(look("hw", { hw: { low: true, crashed: true } }), ["chip", "Crashed", true, false]);
   assert.deepEqual(look("panel", { panel: { page: "net", held: true } }), ["pin", "Held", false, false]);
   assert.equal(look("claude")[1], "2 working");
   assert.equal(look("route")[1], "Direct");
@@ -94,6 +96,15 @@ test("actions", () => {
   assert.equal(action("mic", 5000), "/mic", "a key with no hold does its press");
   assert.equal(action("split", 0), "/arrange/split");
   assert.equal(action("other", 0), null);
+});
+
+test("only a key with a hold waits to be let go", () => {
+  const { instant } = Keys;
+  for (const kind of ["ping", "hw", "mic", "split"]) assert.ok(instant(kind, state), kind);
+  for (const kind of ["panel", "route", "clip"]) assert.ok(!instant(kind, state), kind);
+  const raid = { ...state, tarkov: { raid: {}, picked: true } };
+  for (const kind of ["match", "route", "split", "main", "grid"]) assert.ok(instant(kind, raid), kind);
+  for (const kind of ["work", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);
 });
 
 test("tarkov", () => {

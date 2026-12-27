@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const SETTINGS: &str = "deck.json";
 /// A request has this long to arrive whole, and a reply this long to be taken.
@@ -31,6 +31,8 @@ const STALE_MS: u64 = 5000;
 /// A reply this far above the last minute's average is a spike.
 const SPIKE_MS: f64 = 30.0;
 const GPU_HOT_C: u32 = 85;
+/// Less than this share of the memory limit left is low. A game loading a map can ask for more.
+const MEMORY_LOW: f64 = 0.1;
 /// Counting Claude sessions reads the process list, and the match race reads the match log.
 const AGENTS_EVERY: Duration = Duration::from_secs(5);
 const RACE_EVERY: Duration = Duration::from_secs(60);
@@ -68,6 +70,15 @@ fn next_page(hold: Option<Page>, shown: Page, tarkov: bool) -> Page {
     hold.unwrap_or(shown).next(tarkov)
 }
 
+/// The Hardware key's page: a crash nobody has looked at yet, else the numbers. Pressed again on the
+/// numbers it goes back to the last crash.
+fn hardware_page(hold: Option<Page>, crash: Option<&crate::crash::Crash>) -> Page {
+    match crash {
+        Some(c) if !c.seen || hold == Some(Page::Sys) => Page::Crash,
+        _ => Page::Sys,
+    }
+}
+
 /// How many Claude sessions wait and work, and when the newest of the waiting ones began to.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sessions {
@@ -96,6 +107,8 @@ pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&Ma
         "hw": fresh(snap).then(|| json!({
             "gpu_c": snap.gpu.as_ref().map(|g| g.temp_c),
             "cpu_pct": snap.cpu_pct,
+            "low": snap.commit_limit_gb - snap.commit_gb < snap.commit_limit_gb * MEMORY_LOW,
+            "crashed": snap.crash.as_ref().is_some_and(|c| !c.seen),
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
         "panel": fresh(snap).then(|| json!({ "page": snap.hold.unwrap_or(shown), "held": snap.hold.is_some() })),
@@ -237,6 +250,12 @@ impl App {
         let panel = self.app.state::<Arc<Panel>>();
         let page = pick(&panel)?;
         *panel.hold.lock().map_err(|e| e.to_string())? = page;
+        if let Some(c) = panel.crash.lock().map_err(|e| e.to_string())?.as_mut() {
+            c.pinned = false;
+            c.seen |= page == Some(Page::Crash);
+        }
+        // The mini screen asks once a second. A press shows now.
+        let _ = self.app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ());
         Ok(json!({ "ok": true }))
     }
 
@@ -321,7 +340,10 @@ impl Host for App {
     fn act(&self, path: &str) -> Option<Result<Value, String>> {
         Some(match path {
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
-            "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
+            "/panel/sys" => self.hold(|p| {
+                let held = *p.hold.lock().map_err(|e| e.to_string())?;
+                Ok(Some(hardware_page(held, p.crash.lock().map_err(|e| e.to_string())?.as_ref())))
+            }),
             "/panel/raid" => self.hold_tarkov(Page::Raid),
             "/panel/quests" => self.hold_tarkov(Page::Quests),
             "/panel/items" => self.items(false),
@@ -509,6 +531,21 @@ mod tests {
         assert_eq!((first, next_page(Some(first), Page::Clock, false)), (Page::Net, Page::Sys));
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
         assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
+    }
+
+    #[test]
+    fn hardware_key_brings_up_a_crash_first() {
+        let crash = |seen| crate::crash::Crash { game: "G".into(), at: String::new(), cause: crate::crash::Cause::Crashed, module: None, times: 1, memory: None, gpu_c: None, pinned: true, seen };
+        assert_eq!(hardware_page(None, None), Page::Sys);
+        assert_eq!(hardware_page(Some(Page::Sys), None), Page::Sys);
+        assert_eq!(hardware_page(None, Some(&crash(false))), Page::Crash);
+        assert_eq!(hardware_page(Some(Page::Crash), Some(&crash(true))), Page::Sys);
+        assert_eq!(hardware_page(Some(Page::Sys), Some(&crash(true))), Page::Crash);
+        let hw = |s: Snapshot| state(&s)["hw"].clone();
+        assert_eq!(hw(Snapshot { crash: Some(crash(false)), ..snap() })["crashed"], true);
+        assert_eq!(hw(Snapshot { commit_gb: 72.0, commit_limit_gb: 79.1, ..snap() })["low"], true);
+        assert_eq!(hw(Snapshot { commit_gb: 64.0, commit_limit_gb: 79.1, ..snap() })["low"], false);
+        assert_eq!(hw(snap())["low"], false, "not read yet");
     }
 
     #[test]

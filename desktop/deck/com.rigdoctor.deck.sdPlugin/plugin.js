@@ -138,7 +138,7 @@
 
   const events = {
     willAppear({ context, action }) {
-      keys.set(context, { kind: action.slice(PREFIX.length), down: 0, drawn: "" });
+      keys.set(context, { kind: action.slice(PREFIX.length), down: 0, done: false, drawn: "" });
       render();
       void poll();
     },
@@ -149,11 +149,14 @@
     },
     keyDown({ context }) {
       const key = keys.get(context);
-      if (key) key.down = Date.now();
+      if (!key) return;
+      key.down = Date.now();
+      key.done = Keys.instant(key.kind, state);
+      if (key.done) void press(context, key.kind, 0);
     },
     keyUp({ context }) {
       const key = keys.get(context);
-      if (key) void press(context, key.kind, key.down ? Date.now() - key.down : 0);
+      if (key && !key.done) void press(context, key.kind, key.down ? Date.now() - key.down : 0);
     },
   };
 

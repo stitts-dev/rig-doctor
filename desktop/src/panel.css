@@ -26,7 +26,7 @@ b { font-weight: 700; }
 #stage[data-page="clock"] #head { align-items: flex-start; }
 
 /* Pages are stacked and cross-fade, so nothing jumps when the panel moves on. */
-.page { position: absolute; inset: 112px 30px 44px; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; transition: opacity 0.35s; pointer-events: none; }
+.page { position: absolute; inset: 112px 30px 44px; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
 #stage[data-page="clock"] #page-clock,
 #stage[data-page="net"] #page-net,
 #stage[data-page="sys"] #page-sys,
@@ -35,6 +35,7 @@ b { font-weight: 700; }
 #stage[data-page="items"] #page-items,
 #stage[data-page="quest"] #page-quest,
 #stage[data-page="map"] #page-map,
+#stage[data-page="crash"] #page-crash,
 #stage[data-page="history"] #page-history { opacity: 1; }
 
 #page-clock { inset: 60px 30px 44px; }
@@ -59,6 +60,14 @@ b { font-weight: 700; }
 .bar i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ink-3); transition: width 0.8s ease, background 0.4s; }
 .bar.hot i { background: var(--ink); }
 .meter.off .bar { visibility: hidden; height: 0; margin: 0; }
+
+#page-sys .cell b { font-size: 28px; }
+
+/* A game's crash: what it was, in words, then the numbers behind it. */
+#crashCause { font-size: 84px; }
+#crashNote { font-size: 25px; line-height: 1.3; }
+#crashCells { border-top: 1px solid var(--line); padding-top: 14px; }
+#crashCells .label { font-size: 15px; letter-spacing: 0.04em; text-transform: none; overflow: hidden; text-overflow: ellipsis; }
 
 /* Quests and items: a few rows at a time, readable from a chair. panel.ts turns the pages. */
 .list { justify-content: flex-start; gap: 10px; }
