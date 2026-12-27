@@ -37,6 +37,8 @@ pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod chat;
+pub mod coach;
 pub mod position;
 pub mod tarkov;
 pub mod update;
@@ -812,6 +814,8 @@ pub fn run() {
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
             tarkov::start(app.handle());
+            coach::start(app.handle());
+            chat::forget(&app_dir(app.handle()).join("chat"));
             deck::start(app.handle());
             update::start(app.handle());
             wallpaper::start(app.handle());
@@ -918,6 +922,7 @@ pub fn run() {
             route_auto::match_race,
             panel::panel_snapshot,
             tarkov::tarkov_picture,
+            coach::league_picture,
             panel::panel_status,
             panel::panel_set_autostart,
             update::update_status,

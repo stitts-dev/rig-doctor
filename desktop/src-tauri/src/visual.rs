@@ -290,13 +290,23 @@ fn answer(text: &str) -> Result<Choice, String> {
     let r = v.as_array().and_then(|all| all.iter().rev().find(|m| m["type"] == "result")).unwrap_or(&v);
     if r["is_error"] == true {
         let said = r["result"].as_str().unwrap_or_default();
-        return Err(if said.contains("login") { "Claude isn't signed in. In a terminal, run: claude auth login".into() } else { said.chars().take(140).collect::<String>() });
+        return Err(trouble(said));
     }
     serde_json::from_value(r["structured_output"].clone()).map_err(|_| "Claude gave no chart.".into())
 }
 
-fn ask(data: &str) -> Result<Choice, String> {
-    const MISSING: &str = "Claude Code isn't installed on this PC.";
+pub(crate) const MISSING: &str = "Claude Code isn't installed on this PC.";
+
+/// What went wrong, in Claude Code's words or better ones.
+pub(crate) fn trouble(said: &str) -> String {
+    if said.trim().is_empty() {
+        return "Claude had a problem. Try again.".into();
+    }
+    if said.contains("login") { "Claude isn't signed in. In a terminal, run: claude auth login".into() } else { said.chars().take(140).collect() }
+}
+
+/// The player's own `claude` program, not yet told what to do.
+pub(crate) fn claude() -> std::process::Command {
     let own = dirs::home_dir().map(|h| h.join(".local/bin").join(if cfg!(windows) { "claude.exe" } else { "claude" })).filter(|p| p.is_file());
     let mut c = crate::cmd(&own.unwrap_or_else(|| PathBuf::from("claude")).to_string_lossy());
     // Started from a Claude session's terminal, this would otherwise take itself for part of it.
@@ -306,7 +316,11 @@ fn ask(data: &str) -> Result<Choice, String> {
             c.env_remove(&k);
         }
     }
-    let mut child = c
+    c
+}
+
+fn ask(data: &str) -> Result<Choice, String> {
+    let mut child = claude()
         .args(["-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"])
         .args(["--system-prompt", TASK, "--json-schema", &schema().to_string()])
         .current_dir(std::env::temp_dir())

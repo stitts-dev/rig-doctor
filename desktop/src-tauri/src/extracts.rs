@@ -1,7 +1,8 @@
 //! The ways out a player has in this Tarkov raid. The logs name only the Scav exits a PMC was given.
 //! The rest are in the list the game itself shows at the start of a raid and on a double press of O,
 //! so that is read from a screenshot the NVIDIA app takes, by Windows' own text recognition, on this
-//! PC. The screenshot is deleted once read. To know when the list is up, the game's own key for it is
+//! PC. The screenshot is deleted once read; only the last one without a list is kept, in the
+//! temporary folder. To know when the list is up, the game's own key for it is
 //! watched for while a raid is on and the game is in front. Nothing here looks inside the game or
 //! sends it a key.
 use crate::tarkov::Exit;
@@ -299,11 +300,15 @@ pub fn wait_for_key(wanted: impl Fn() -> bool) -> bool {
 #[cfg(windows)]
 pub fn look() -> Result<Option<Vec<Listed>>, String> {
     let file = crate::desk::screenshot()?;
-    let text = text_in(&file);
+    let list = text_in(&file).map(|t| listed(&t));
+    if !matches!(list, Ok(Some(_))) {
+        // The last one without a list is kept in the temporary folder, to see what was on screen.
+        let _ = std::fs::copy(&file, std::env::temp_dir().join("rig-doctor-missed").with_extension(file.extension().unwrap_or_default()));
+    }
     if let Err(e) = std::fs::remove_file(&file) {
         eprintln!("extracts: {}: {e}", file.display());
     }
-    text.map(|t| listed(&t)).map_err(|e| format!("The screenshot could not be read: {e}"))
+    list.map_err(|e| format!("The screenshot could not be read: {e}"))
 }
 
 #[cfg(not(windows))]

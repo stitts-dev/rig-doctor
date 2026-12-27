@@ -259,6 +259,15 @@ impl App {
         self.hold(|_| Ok(Some(page)))
     }
 
+    /// A key for the coach's pages, acting on the page that is up.
+    fn coach(&self, key: crate::coach::Key) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>();
+        let held = crate::panel::read(&panel)?.hold;
+        let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
+        let page = self.app.state::<Arc<crate::coach::Watch>>().press(key, held.unwrap_or(shown))?;
+        self.hold(|_| Ok(Some(page)))
+    }
+
     /// Brings up the items page. The news on it is then seen, or cleared.
     fn items(&self, clear: bool) -> Result<Value, String> {
         self.app.state::<Arc<crate::tarkov::Watch>>().looked(clear)?;
@@ -294,6 +303,37 @@ impl App {
         self.hold(|_| Ok(Some(Page::Visual)))
     }
 
+    /// Takes a picture of every screen, has Claude answer on a thread of its own, and brings the
+    /// chat's page up meanwhile.
+    fn chat(&self) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>().inner().clone();
+        if !panel.chat.lock().map_err(|e| e.to_string())?.busy {
+            let shots = crate::chat::shots();
+            let mut chat = panel.chat.lock().map_err(|e| e.to_string())?;
+            match shots {
+                // A second press came while the pictures were taken.
+                _ if chat.busy => {}
+                Err(why) => chat.fail(why),
+                Ok(shots) => {
+                    chat.start(&shots);
+                    drop(chat);
+                    let (app, dir, brief, to) = (self.app.clone(), self.dir.join("chat"), self.app.state::<Arc<crate::coach::Watch>>().brief(), panel.clone());
+                    let begun = std::thread::Builder::new().spawn(move || {
+                        let said = crate::chat::ask(&dir, &shots, &brief);
+                        if let Ok(mut c) = to.chat.lock() {
+                            c.finish(said);
+                        }
+                        let _ = app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ());
+                    });
+                    if let Err(e) = begun {
+                        panel.chat.lock().map_err(|e| e.to_string())?.finish(Err(e.to_string()));
+                    }
+                }
+            }
+        }
+        self.hold(|_| Ok(Some(Page::Chat)))
+    }
+
     fn check(&self) -> Result<Value, String> {
         if self.checking.swap(true, Ordering::SeqCst) {
             return Err("Already checking.".into());
@@ -324,6 +364,8 @@ impl Host for App {
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
         state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "quests": t.view.quests, "found": t.found, "news": t.news.fresh })));
+        state["chat"] = json!({ "busy": snap.chat.busy, "any": snap.chat.any(), "ready": snap.chat.ready() });
+        state["coach"] = json!(self.app.state::<Arc<crate::coach::Watch>>().now().map(|c| json!({ "front": snap.league && snap.mode == "game", "on": c.on, "any": c.home.is_some(), "fresh": c.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -357,17 +399,35 @@ impl Host for App {
             "/tarkov/next" => self.steer(Key::Next),
             "/tarkov/previous" => self.steer(Key::Previous),
             "/tarkov/wiki" => self.wiki(),
+            "/panel/call" => self.app.state::<Arc<crate::coach::Watch>>().newest().and_then(|page| self.hold(|_| Ok(Some(page)))),
+            "/chat/new" => self.chat(),
+            "/panel/chat" => self.hold(|p| {
+                let mut chat = p.chat.lock().map_err(|e| e.to_string())?;
+                chat.look_back();
+                if chat.any() { Ok(Some(Page::Chat)) } else { Err("There is no chat yet.".into()) }
+            }),
+            "/chat/open" => {
+                let chat = crate::panel::read(&self.app.state::<Arc<Panel>>()).map(|s| s.chat);
+                chat.and_then(|c| crate::chat::open(&c, &self.dir.join("chat"))).map(|_| json!({ "ok": true }))
+            }
+            "/coach/view" => self.coach(crate::coach::Key::View),
+            "/coach/previous" => self.coach(crate::coach::Key::Previous),
+            "/coach/next" => self.coach(crate::coach::Key::Next),
+            "/coach/toggle" => self.app.state::<Arc<crate::coach::Watch>>().toggle().map(|on| json!({ "ok": true, "on": on })),
             "/panel/next" => self.hold(|p| {
                 let held = crate::panel::read(p)?.hold;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(held.unwrap_or(shown).next(self.tarkov().is_some())))
+                Ok(Some(held.unwrap_or(shown).next(self.tarkov().is_some(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
             }),
             "/panel/previous" => self.hold(|p| {
                 let held = crate::panel::read(p)?.hold;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(held.unwrap_or(shown).previous(self.tarkov().is_some())))
+                Ok(Some(held.unwrap_or(shown).previous(self.tarkov().is_some(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
             }),
-            "/panel/auto" => self.hold(|_| Ok(None)),
+            "/panel/auto" => {
+                self.app.state::<Arc<crate::coach::Watch>>().auto();
+                self.hold(|_| Ok(None))
+            }
             "/open" => crate::wallpaper::wallpaper_open_app(self.app.clone()).map(|_| json!({ "ok": true })),
             "/arrange/split" => crate::arrange::arrange(crate::arrange::Layout::Split).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/main" => crate::arrange::arrange(crate::arrange::Layout::Main).map(|n| json!({ "ok": true, "windows": n })),

@@ -123,6 +123,36 @@ test("tabbed out of Tarkov the window keys do their own jobs, and the raid stays
   assert.equal(face("match", league).lines[0], "1:00", "another game in front has its own match");
 });
 
+test("the coach's keys, while League is in front", () => {
+  const { shown, instant } = Keys;
+  const match = { seconds: 735, kills: 4, deaths: 3, assists: 1, cs: 86 };
+  const on = (coach, page = "net") => ({ ...state, match, coach: { front: true, on: true, any: true, fresh: false, ...coach }, panel: { page, held: false, scene: "game" } });
+  const four = (s) => ["work", "main", "grid", "globe"].map((k) => face(k, s).text);
+  assert.deepEqual(four(on()), ["View", "Previous", "Next", "Coach on"]);
+  assert.deepEqual(look("globe", on({ on: false, any: false })), ["coach", "Coach off", false, true]);
+  assert.ok(face("work", on({ any: false })).off, "nothing to show yet");
+  assert.deepEqual(["work", "main", "grid", "globe", "split", "undo"].map((k) => action(k, 0, on())), ["/coach/view", "/coach/previous", "/coach/next", "/coach/toggle", "/chat/new", "/panel/chat"]);
+  assert.deepEqual(face("match", on({ fresh: true })), { lines: ["12:15", "4/3/1", "7.0 cs/min"], alert: true });
+  assert.equal(face("match", on()).alert, false);
+  assert.deepEqual([0, 600].map((ms) => action("match", ms, on())), ["/panel/call", "/open"]);
+  assert.equal(action("match", 0, on({ any: false })), "/open");
+  assert.ok(!instant("match", on()) && instant("work", on()));
+  const marked = (page) => KINDS.filter((k) => shown(k, on({}, page)).on);
+  const chat = (c, page) => ({ ...on({}, page), chat: c });
+  assert.deepEqual(look("split", chat({ busy: true, any: true })), ["camera", "Thinking", false, false]);
+  assert.deepEqual(look("split", on()), ["camera", "New chat", false, false]);
+  assert.deepEqual(look("undo", on()), ["chat", "Last chat", false, true]);
+  assert.deepEqual(look("undo", chat({ any: true, ready: true })), ["chat", "Answer", true, false]);
+  assert.deepEqual(look("undo", chat({ any: true, ready: true }, "chat")), ["chat", "Last chat", false, false]);
+  assert.equal(action("undo", 600, on()), "/chat/open");
+  assert.deepEqual(marked("chat"), ["undo"]);
+  assert.deepEqual([marked("call"), marked("plan"), marked("matchup")], [["match"], ["work"], ["work"]]);
+  const away = on({ front: false });
+  assert.notDeepEqual(four(away), four(on()));
+  assert.equal(action("grid", 0, away), "/arrange/grid");
+  assert.equal(action("match", 0, away), "/open");
+});
+
 test("with nobody there the keys go grey, but not news", () => {
   const { shown } = Keys;
   const afk = { ...state, panel: { page: "clock", held: false, scene: "afk" } };
