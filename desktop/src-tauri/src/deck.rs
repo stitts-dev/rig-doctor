@@ -70,6 +70,13 @@ fn hardware_page(hold: Option<Page>, crash: Option<&crate::crash::Crash>) -> Pag
     }
 }
 
+/// The Power key's page: a new chart nobody has looked at yet, else the power drawn. Pressed again
+/// there it goes to the last chart.
+fn power_page(hold: Option<Page>, visual: &crate::visual::Visual) -> Page {
+    let any = visual.busy || visual.chart.is_some();
+    if visual.ready() || (hold == Some(Page::Power) && any) { Page::Visual } else { Page::Power }
+}
+
 /// What the keys show.
 pub fn state_of(snap: &Snapshot, shown: Page, race: Option<&MatchRace>) -> Value {
     json!({
@@ -82,6 +89,7 @@ pub fn state_of(snap: &Snapshot, shown: Page, race: Option<&MatchRace>) -> Value
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
         "panel": fresh(snap).then(|| json!({ "page": shown, "held": snap.hold.is_some(), "scene": snap.scene })),
+        "visual": { "busy": snap.visual.busy, "ready": snap.visual.ready() },
         // A relay's saved name can be anything, so only which kind of path won is passed on.
         "route": race.map(|r| json!({
             "best": if r.pick.id == "direct" { "direct" } else { "relay" },
@@ -266,6 +274,26 @@ impl App {
         Ok(json!({ "ok": true }))
     }
 
+    /// Has Claude pick a chart, on a thread of its own, and brings its page up meanwhile.
+    fn visual(&self) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>().inner().clone();
+        let begun = panel.visual.lock().map_err(|e| e.to_string())?.start();
+        if begun {
+            let (app, dir) = (self.app.clone(), self.dir.clone());
+            std::thread::spawn(move || {
+                let raids = app.state::<Arc<crate::tarkov::Watch>>().played();
+                let power: Vec<_> = panel.power.lock().map(|p| p.iter().copied().collect()).unwrap_or_default();
+                let before = panel.visual.lock().map(|v| v.before()).unwrap_or_default();
+                let made = crate::visual::make(&raids, &crate::matches::read_log(&dir), &power, &before);
+                if let Ok(mut v) = panel.visual.lock() {
+                    v.finish(made);
+                }
+                let _ = app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ());
+            });
+        }
+        self.hold(|_| Ok(Some(Page::Visual)))
+    }
+
     fn check(&self) -> Result<Value, String> {
         if self.checking.swap(true, Ordering::SeqCst) {
             return Err("Already checking.".into());
@@ -307,7 +335,11 @@ impl Host for App {
                 let held = crate::panel::read(p)?.hold;
                 Ok(Some(hardware_page(held, p.crash.lock().map_err(|e| e.to_string())?.as_ref())))
             }),
-            "/panel/power" => self.hold(|_| Ok(Some(Page::Power))),
+            "/panel/power" => self.hold(|p| {
+                let now = crate::panel::read(p)?;
+                Ok(Some(power_page(now.hold, &now.visual)))
+            }),
+            "/visual" => self.visual(),
             "/panel/raid" => self.hold_tarkov(Page::Raid),
             "/panel/quests" => self.hold_tarkov(Page::Quests),
             "/panel/items" => self.items(false),
@@ -497,6 +529,20 @@ mod tests {
         assert_eq!(hw(Snapshot { commit_gb: 72.0, commit_limit_gb: 79.1, ..snap() })["low"], true);
         assert_eq!(hw(Snapshot { commit_gb: 64.0, commit_limit_gb: 79.1, ..snap() })["low"], false);
         assert_eq!(hw(snap())["low"], false, "not read yet");
+    }
+
+    #[test]
+    fn power_key_brings_up_a_new_chart_first() {
+        let mut v = crate::visual::Visual::default();
+        assert_eq!(power_page(None, &v), Page::Power);
+        assert_eq!(power_page(Some(Page::Power), &v), Page::Power, "no chart to go to");
+        v.start();
+        assert_eq!(power_page(None, &v), Page::Power);
+        assert_eq!(power_page(Some(Page::Power), &v), Page::Visual);
+        v.finish(Err("no".into()));
+        assert_eq!(power_page(None, &v), Page::Visual);
+        v.seen = true;
+        assert_eq!(power_page(Some(Page::Visual), &v), Page::Power);
     }
 
     #[test]

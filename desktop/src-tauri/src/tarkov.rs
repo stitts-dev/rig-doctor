@@ -333,6 +333,19 @@ pub struct Played {
     pub queue: Option<f64>,
 }
 
+#[cfg(test)]
+impl Played {
+    pub fn for_test(map: &str, server: &str, at: &str, seconds: i64, ping: f64) -> Played {
+        Played { id: String::new(), mode: String::new(), map: map.into(), server: server.into(), scav: false, at: at.into(), seconds: Some(seconds), ping: Some(ping), queue: None }
+    }
+}
+
+/// Every raid in a logs folder.
+#[cfg(test)]
+pub fn played_in(logs: &Path) -> Vec<Played> {
+    Reader::default().read(logs).played.clone()
+}
+
 /// One quest message, for one character.
 type Change = (String, Quest);
 
@@ -1035,13 +1048,17 @@ impl Tarkov {
 }
 
 /// What the deck and the mini screen read. None while the game isn't running. Beside it, how far the
-/// player has looked at the news.
+/// player has looked at the news, and every raid in the logs, kept after the game closes.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>);
+pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>);
 
 impl Watch {
     pub fn now(&self) -> Option<Tarkov> {
         self.0.lock().ok()?.clone()
+    }
+
+    pub fn played(&self) -> Vec<Played> {
+        self.2.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
     /// Takes a deck key's press and says which page shows the result.
@@ -1194,6 +1211,11 @@ fn follow(watch: &Watch, panel: &Panel, dir: &Path) {
             }
         }
         let past = history(&log.played);
+        if let Ok(mut p) = watch.2.lock().map_err(drop) {
+            if p.last() != log.played.last() || p.len() != log.played.len() {
+                p.clone_from(&log.played);
+            }
+        }
         let mut show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));

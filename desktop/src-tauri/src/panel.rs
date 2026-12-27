@@ -119,6 +119,8 @@ pub struct Snapshot {
     pub crash: Option<crate::crash::Crash>,
     /// The last half hour, oldest first. Sent only while the power page is up.
     pub power: Option<Vec<Watts>>,
+    /// The chart Claude picked, or is picking.
+    pub visual: crate::visual::Visual,
     /// The page a deck key is holding on screen, if it was asked for in the place the player is now:
     /// in the game, or out of it. None while the scene picks the page.
     pub hold: Option<Page>,
@@ -180,6 +182,7 @@ pub enum Page {
     History,
     Crash,
     Power,
+    Visual,
 }
 
 impl Page {
@@ -232,7 +235,8 @@ pub struct Panel {
     /// The process id of the last game that had focus.
     pub playing: Mutex<Option<u32>>,
     pub crash: Mutex<Option<crate::crash::Crash>>,
-    power: Mutex<VecDeque<Watts>>,
+    pub power: Mutex<VecDeque<Watts>>,
+    pub visual: Mutex<crate::visual::Visual>,
 }
 
 // ---------- pure parts ----------
@@ -466,6 +470,7 @@ pub fn read(panel: &Panel) -> Result<Snapshot, String> {
     snap.age_ms = panel.ticked.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_millis() as u64);
     let in_game = *panel.hold_in_game.lock().map_err(|e| e.to_string())?;
     snap.hold = panel.hold.lock().map_err(|e| e.to_string())?.filter(|_| in_game == (snap.mode == "game"));
+    snap.visual = panel.visual.lock().map_err(|e| e.to_string())?.clone();
     let pressed = panel.pressed.lock().map_err(|e| e.to_string())?.map_or(u64::MAX, |t| t.elapsed().as_secs());
     snap.idle_s = input_idle_s().min(pressed);
     snap.crash = panel.crash.lock().map_err(|e| e.to_string())?.clone();
@@ -478,6 +483,8 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
     let panel = app.state::<Arc<Panel>>().inner().clone();
     if let Some(page) = shown {
         *panel.shown.lock().map_err(|e| e.to_string())? = page;
+        let mut visual = panel.visual.lock().map_err(|e| e.to_string())?;
+        visual.seen |= page == Page::Visual && !visual.busy;
     }
     let mut snap = read(&panel)?;
     snap.tarkov = app.state::<Arc<crate::tarkov::Watch>>().now();
@@ -1077,6 +1084,7 @@ mod win {
                 tarkov: None,
                 crash: None,
                 power: None,
+                visual: Default::default(),
                 hold: None,
                 scene: Scene::Desk,
                 idle_s: 0,

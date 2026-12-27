@@ -22,7 +22,7 @@
       "UUID": "com.rigdoctor.deck.power",
       "Icon": "icons/plugin.png",
       "Name": "Power",
-      "Tooltip": "Power drawn over the last half hour, on the mini screen.",
+      "Tooltip": "Power drawn over the last half hour, on the mini screen. Hold for a new chart picked by Claude.",
       "States": [
         {
           "Image": "icons/plugin.png"

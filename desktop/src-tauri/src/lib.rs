@@ -36,6 +36,7 @@ pub mod relay_api;
 pub mod route_auto;
 pub mod tarkov;
 pub mod update;
+pub mod visual;
 pub mod wallpaper;
 
 #[cfg(windows)]

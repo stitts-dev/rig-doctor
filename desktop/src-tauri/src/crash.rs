@@ -71,7 +71,7 @@ fn time(event: &str) -> Option<&str> {
 }
 
 /// "2026-12-26T23:49:07.5707971Z" as milliseconds since 1970.
-fn ms(stamp: &str) -> Option<i64> {
+pub(crate) fn ms(stamp: &str) -> Option<i64> {
     let n = |r: std::ops::Range<usize>| stamp.get(r)?.parse::<i64>().ok();
     let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
     // Days since 1970, counting years from March so a leap day comes last.
@@ -118,15 +118,42 @@ fn find(apps: &str, system: &str, pid: Option<u32>) -> Option<Crash> {
     Some(Crash { game: game_name(exe, ""), at: at.into(), cause, module: data(event, "ModuleName").map(Into::into), times: runs.len(), memory, gpu_c: None, pinned: true, seen: false })
 }
 
+const CRASHES: &str = "Provider[@Name='Application Error' or @Name='Application Hang']";
+const TROUBLE: &str = "(Provider[@Name='Microsoft-Windows-Resource-Exhaustion-Detector'] and EventID=2004) or (Provider[@Name='Display'] and EventID=4101)";
+
+fn log(name: &str, which: &str, days: u64) -> String {
+    let query = format!("/q:*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {}]]]", days * 86_400_000);
+    crate::run_capture("wevtutil", &["qe", name, &query, "/f:xml", "/rd:true", "/c:200"]).unwrap_or_default()
+}
+
+/// Each game crash of the last month, and what it came from.
+pub fn lately() -> Vec<(String, &'static str)> {
+    crashes(&log("Application", CRASHES, 30), &log("System", TROUBLE, 30))
+}
+
+fn crashes(apps: &str, system: &str) -> Vec<(String, &'static str)> {
+    let mut seen = Vec::new();
+    apps.split("<Event ")
+        .skip(1)
+        .filter_map(|e| {
+            // One event at a time, so a process id that Windows used again is not taken for the same run.
+            let one = format!("<Event {e}");
+            let run = (data(e, "AppName")?.to_string(), data(e, "ProcessId")?.to_string());
+            let c = find(&one, system, None)?;
+            if seen.contains(&run) {
+                return None;
+            }
+            seen.push(run);
+            Some((c.game, match c.cause { Cause::Memory => "out of memory", Cause::Driver => "graphics driver", Cause::Froze => "froze", Cause::Crashed => "crashed" }))
+        })
+        .collect()
+}
+
 fn read(pid: Option<u32>) -> Option<Crash> {
-    let log = |name: &str, which: &str| {
-        let query = format!("/q:*[System[({which}) and TimeCreated[timediff(@SystemTime) <= 86400000]]]");
-        crate::run_capture("wevtutil", &["qe", name, &query, "/f:xml", "/rd:true", "/c:200"]).unwrap_or_default()
-    };
-    let apps = log("Application", "Provider[@Name='Application Error' or @Name='Application Hang']");
+    let apps = log("Application", CRASHES, 1);
     // Most games that close have not crashed.
     find(&apps, "", pid)?;
-    find(&apps, &log("System", "(Provider[@Name='Microsoft-Windows-Resource-Exhaustion-Detector'] and EventID=2004) or (Provider[@Name='Display'] and EventID=4101)"), pid)
+    find(&apps, &log("System", TROUBLE, 1), pid)
 }
 
 /// Waits for the game being played to close, then looks up whether it crashed.
@@ -197,6 +224,13 @@ mod tests {
         assert_eq!(find(&apps, &system, Some(1)), None, "closed the ordinary way");
         let reset = "<Event xmlns='x'><Provider Name='Display'/><TimeCreated SystemTime='2026-12-26T11:59:58.0000000Z'/></Event>";
         assert_eq!(find(&apps, reset, Some(0x10)).unwrap().cause, Cause::Driver);
+    }
+
+    #[test]
+    fn a_months_crashes_one_by_one() {
+        let (apps, system) = logs();
+        let tarkov = |cause| ("Escape from Tarkov".to_string(), cause);
+        assert_eq!(crashes(&apps, &system), [tarkov("out of memory"), tarkov("froze"), tarkov("crashed")]);
     }
 
     #[test]

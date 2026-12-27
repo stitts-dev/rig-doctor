@@ -55,6 +55,14 @@ interface Tarkov {
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
   view: { map: string | null; quest: string | null; floor: number; zoom: number };
 }
+interface Chart {
+  title: string;
+  note: string;
+  kind: "bars" | "columns" | "line";
+  unit: string;
+  rows: string;
+  points: { label: string; value: number; n: number }[];
+}
 interface Crash {
   game: string;
   at: string;
@@ -85,6 +93,8 @@ interface Snapshot {
   tarkov: Tarkov | null;
   crash: Crash | null;
   /** When, the GPU's watts and the CPU's, oldest first. Only while the power page is up. */
+  /** The chart Claude picked. Its numbers were worked out by the app (src-tauri/src/visual.rs). */
+  visual: { busy: boolean; chart: Chart | null; error: string | null };
   power: [number, number | null, number | null][] | null;
   /** The page a deck key is holding, or null while the scene picks it. */
   hold: Page | null;
@@ -93,9 +103,9 @@ interface Snapshot {
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power";
+type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power" | "visual";
 const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
-const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", ...TARKOV_PAGES];
+const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", "visual", ...TARKOV_PAGES];
 
 /** The one page each scene shows. It stays until the scene changes or a deck key asks for another. */
 const HOME: Record<Snapshot["scene"], Page> = { desk: "clock", away: "clock", afk: "clock", game: "net", raid: "map", lobby: "quests" };
@@ -578,6 +588,59 @@ function renderPower(all: NonNullable<Snapshot["power"]>): void {
   $("powerGrid").setAttribute("d", `M0 0.5H${W}M0 ${H / 2}H${W}M0 ${H - 0.5}H${W}`);
 }
 
+/** The chart Claude picked. Its words are only ever set as text. */
+let visualDrawn = "";
+function renderVisual(v: Snapshot["visual"]): void {
+  const key = JSON.stringify(v);
+  if (key === visualDrawn) return;
+  visualDrawn = key;
+  const c = v.busy ? null : v.chart;
+  text("visualTitle", v.busy ? "Picking a chart" : (c?.title ?? (v.error ? "No chart" : "No chart yet")));
+  text("visualNote", v.busy ? "Claude is reading your raids, matches, power and crashes." : (v.error ?? c?.note ?? "Hold the Power key and Claude picks one."));
+  $("visualBars").toggleAttribute("hidden", c?.kind !== "bars");
+  $("visualPlot").toggleAttribute("hidden", !c || c.kind === "bars");
+  if (!c) return;
+  const top = Math.max(...c.points.map((p) => p.value), 0) || 1;
+  const say = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(n));
+  const el = (tag: string, cls: string, words = ""): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: words });
+  if (c.kind === "bars") {
+    $("visualBars").replaceChildren(
+      ...c.points.flatMap((p, i) => {
+        const track = el("span", i ? "track" : "track best");
+        const bar = document.createElement("i");
+        bar.style.width = `${Math.max(0, p.value / top) * 100}%`;
+        track.append(bar);
+        const value = el("b", "", say(p.value));
+        // An average says how many it is made of.
+        value.append(el("small", "", c.unit ? ` ${c.unit} · ${p.n} ${c.rows.split(" ").pop()}` : ` ${c.rows}`));
+        return [el("span", "name", p.label), track, value];
+      }),
+    );
+    return;
+  }
+  const W = 740;
+  const H = 180;
+  const step = W / c.points.length;
+  const x = (i: number): number => (i + 0.5) * step;
+  const y = (n: number): number => H - (Math.max(0, n) / top) * H;
+  const line = c.kind === "line";
+  $("visualBase").setAttribute("d", `M0 0.5H${W}M0 ${H - 0.5}H${W}`);
+  $("visualFill").setAttribute("d", line ? "" : c.points.map((p, i) => `M${(x(i) - step * 0.36).toFixed(1)} ${H}V${y(p.value).toFixed(1)}h${(step * 0.72).toFixed(1)}V${H}Z`).join(""));
+  $("visualLine").setAttribute("d", line ? `M${c.points.map((p, i) => `${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join("L")}` : "");
+  text("visualTop", `${say(top)} ${c.unit || c.rows}`);
+  // A date is shown without its year. Only as many labels as have room, always with the last.
+  const labels = c.points.map((p) => p.label.replace(/^\d{4}-(\d\d)-(\d\d)$/, "$1/$2"));
+  const every = Math.ceil(c.points.length / Math.floor(W / (Math.max(...labels.map((l) => l.length)) * 9 + 24)));
+  $("visualTicks").replaceChildren(
+    ...labels.flatMap((l, i) => {
+      if ((labels.length - 1 - i) % every) return [];
+      const tick = el("span", "tick", l);
+      tick.style.left = `${x(i)}px`;
+      return [tick];
+    }),
+  );
+}
+
 const CAUSES: Record<Crash["cause"], [string, string]> = {
   memory: ["Out of memory", "Windows had no memory left to give the game."],
   driver: ["Driver reset", "The graphics driver stopped and restarted."],
@@ -616,6 +679,7 @@ function render(snap: Snapshot): void {
   if (snap.tarkov) renderTarkov(snap.tarkov, snap);
   if (snap.crash) renderCrash(snap.crash);
   if (snap.power) renderPower(snap.power);
+  renderVisual(snap.visual);
   text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
 
   // Clock page strip.

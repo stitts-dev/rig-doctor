@@ -52,6 +52,10 @@ test("faces", () => {
   assert.deepEqual(look("hw", { hw: { low: true, crashed: true } }), ["chip", "Crashed", true, false]);
   assert.deepEqual(look("panel", { panel: { page: "net", held: true } }), ["pin", "Held", false, false]);
   assert.deepEqual(look("power"), ["bolt", "Power", false, false]);
+  const visual = (v, page = "map") => look("power", { panel: { page }, visual: v });
+  assert.deepEqual(visual({ busy: true, ready: false }), ["chart", "Drawing", false, false]);
+  assert.deepEqual(visual({ busy: false, ready: true }), ["chart", "New chart", true, false]);
+  assert.equal(visual({ busy: false, ready: true }, "visual")[1], "Power", "already on screen");
   assert.equal(look("route")[1], "Direct");
   assert.equal(look("route", { route: { best: "direct", enough: true, tie: true } })[1], "Route tie");
   assert.equal(look("route", { route: { best: "direct", enough: false, tie: false } })[1], "–");
@@ -79,6 +83,8 @@ test("no key repeats a number the mini screen shows", () => {
 test("actions", () => {
   assert.equal(action("panel", 599), "/panel/next");
   assert.equal(action("panel", 600), "/panel/auto");
+  assert.equal(action("power", 0), "/panel/power");
+  assert.equal(action("power", 600), "/visual");
   assert.equal(action("route", 600), "/open");
   assert.equal(action("clip", 600), "/clip/stop");
   assert.equal(action("overlay", 5000), "/overlay", "a key with no hold does its press");
@@ -88,8 +94,8 @@ test("actions", () => {
 
 test("only a key with a hold waits to be let go", () => {
   const { instant } = Keys;
-  for (const kind of ["power", "hw", "back", "overlay", "split"]) assert.ok(instant(kind, state), kind);
-  for (const kind of ["panel", "route", "clip"]) assert.ok(!instant(kind, state), kind);
+  for (const kind of ["hw", "back", "overlay", "split"]) assert.ok(instant(kind, state), kind);
+  for (const kind of ["power", "panel", "route", "clip"]) assert.ok(!instant(kind, state), kind);
   const raid = { ...state, tarkov: { raid: {}, picked: true } };
   for (const kind of ["match", "route", "split", "main", "grid"]) assert.ok(instant(kind, raid), kind);
   for (const kind of ["work", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);

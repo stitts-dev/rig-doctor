@@ -37,6 +37,7 @@ b { font-weight: 700; }
 #stage[data-page="map"] #page-map,
 #stage[data-page="crash"] #page-crash,
 #stage[data-page="power"] #page-power,
+#stage[data-page="visual"] #page-visual,
 #stage[data-page="history"] #page-history { opacity: 1; }
 
 #page-clock { inset: 60px 30px 44px; }
@@ -81,6 +82,27 @@ b { font-weight: 700; }
 #powerMid { left: 0; top: 50px; }
 #powerFrom { left: 60px; bottom: 0; }
 #powerTo { right: 0; bottom: 0; }
+
+/* A chart Claude picked: a few bars by name, or up to a month of points in order. */
+#page-visual { justify-content: flex-start; gap: 12px; }
+#visualTitle { font-size: 30px; line-height: 36px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#visualNote { margin-top: auto; font-size: 18px; line-height: 23px; color: #b4b4b4; }
+#visualBars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 8px 14px; align-items: center; }
+#visualBars > * { height: 32px; line-height: 32px; white-space: nowrap; }
+#visualBars .name { font-size: 20px; max-width: 250px; overflow: hidden; text-overflow: ellipsis; }
+#visualBars .track { display: block; }
+#visualBars .track i { display: block; height: 24px; margin-top: 4px; min-width: 2px; background: var(--ink-3); border-radius: 0 4px 4px 0; }
+#visualBars .track.best i { background: var(--ink); }
+#visualBars b { font-size: 22px; text-align: right; }
+#visualBars b small { font-size: 15px; font-weight: 400; color: var(--ink-3); }
+#visualPlot { position: relative; height: 222px; }
+#visualTop { right: 0; top: 0; }
+#visualChart { position: absolute; inset: 20px 0 auto; width: 740px; height: 180px; }
+#visualBase { fill: none; stroke: #3a3a3a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#visualFill { fill: #9a9a9a; }
+#visualLine { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+#visualTicks .tick { bottom: 0; transform: translateX(-50%); white-space: nowrap; }
+#page-visual [hidden] { display: none; }
 
 /* A game's crash: what it was, in words, then the numbers behind it. */
 #crashCause { font-size: 84px; }

@@ -24,7 +24,7 @@
   };
 
   /** The key that brings up each page. */
-  const KEY_OF = { sys: "hw", crash: "hw", power: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe" };
+  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe" };
 
   /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
   const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
@@ -67,7 +67,9 @@
       // The mini screen shows the numbers. These keys only bring up its pages, and speak up when
       // something is wrong, so nothing is on both screens.
       case "power":
-        return state?.panel ? key("bolt", "Power") : none("bolt");
+        if (!state?.panel) return none("bolt");
+        if (state.visual?.ready && state.panel.page !== "visual") return key("chart", "New chart", { alert: true });
+        return state.visual?.busy ? key("chart", "Drawing") : key("bolt", "Power");
       case "back":
         return key("back", "Back");
       case "hw": {
@@ -141,7 +143,7 @@
     power: "/panel/power", hw: "/panel/sys", back: "/panel/previous", panel: "/panel/next", route: "/check", overlay: "/overlay", work: "/work", clip: "/clip",
     match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo",
   };
-  const HOLD = { panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
+  const HOLD = { power: "/visual", panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
 
   /** The request a press makes, or null. */
   function action(kind, heldMs, state) {
