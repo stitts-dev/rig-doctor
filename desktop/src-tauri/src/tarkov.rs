@@ -1172,8 +1172,10 @@ impl Watch {
         note("listening for its key");
         while crate::extracts::wait_for_key(on) {
             // It takes a moment to come up.
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(800));
             if !read("on its key") {
+                // Asked again at once, the NVIDIA app takes none.
+                std::thread::sleep(EVERY);
                 read("on its key, again");
             }
         }
