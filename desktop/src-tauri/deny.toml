@@ -11,6 +11,10 @@ yanked = "warn"
 # on directly: the transitive ones today (proc-macro-error via gtk, zbus_names, zvariant,
 # zvariant_derive via zbus) come from Tauri and have no upgrade until Tauri moves.
 unmaintained = "workspace"
+# zbus is only in Linux builds, and releases are Windows and macOS only. The fix is in zbus 6.9.0, but
+# tauri-plugin-opener and tauri-plugin-single-instance still need zbus 5. Remove this once they move
+# to 6.9.0 or later, or before releasing a Linux build.
+ignore = ["RUSTSEC-2026-0724"]
 
 [licenses]
 version = 2
