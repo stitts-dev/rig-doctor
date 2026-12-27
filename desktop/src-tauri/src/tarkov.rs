@@ -1167,11 +1167,23 @@ impl Watch {
             note(&format!("{when}, {said}"));
             done == Ok(true)
         };
-        for _ in 0..if fresh { 3 } else { 0 } {
-            if !on() || read("as it began") {
+        // The list fills in line by line, so it is read until it has stopped growing.
+        let mut most: Option<Vec<Listed>> = None;
+        for _ in 0..if fresh { 4 } else { 0 } {
+            if !on() {
+                break;
+            }
+            let found = read("as it began").then(|| self.extracts(Some(since))).flatten();
+            let grew = found.as_ref().map_or(0, Vec::len) > most.as_ref().map_or(0, Vec::len);
+            if grew {
+                most = found;
+            } else if most.is_some() {
                 break;
             }
             std::thread::sleep(EVERY);
+        }
+        if let (Some(names), Ok(mut kept)) = (most, self.3.lock()) {
+            *kept = Some((since.into(), names));
         }
         note("listening for its key");
         while crate::extracts::wait_for_key(on) {
