@@ -29,11 +29,14 @@ pub struct Store {
     /// The number the next new device gets. 0 is this PC.
     pub next: u32,
     pub devices: Vec<Known>,
+    /// The router of the network that was said to be home. Only that network is looked through unasked.
+    #[serde(default)]
+    pub home: Option<[u8; 6]>,
 }
 
 impl Default for Store {
     fn default() -> Self {
-        Self { next: 1, devices: Vec::new() }
+        Self { next: 1, devices: Vec::new(), home: None }
     }
 }
 
@@ -69,25 +72,30 @@ fn file(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
-/// The saved names. A file that can't be read as names is set aside, not written over.
-pub fn load(dir: &Path) -> Store {
-    let Ok(bytes) = std::fs::read(file(dir)) else { return Store::default() };
-    match serde_json::from_slice::<Store>(&bytes) {
+/// The saved names. A file that isn't names is set aside, not written over. One that is there but
+/// can't be opened just now is an error: going on without it would write over it.
+pub fn load(dir: &Path) -> std::io::Result<Store> {
+    let bytes = match std::fs::read(file(dir)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
+        Err(e) => return Err(e),
+    };
+    Ok(match serde_json::from_slice::<Store>(&bytes) {
         Ok(mut s) => {
             // Never hand out a number that is in use, whatever the file says.
             s.next = s.devices.iter().map(|d| d.id + 1).max().unwrap_or(1).max(s.next).max(1);
             s
         }
         Err(_) => {
-            let _ = std::fs::rename(file(dir), dir.join(format!("{FILE}.bad")));
+            std::fs::rename(file(dir), dir.join(format!("{FILE}.bad")))?;
             Store::default()
         }
-    }
+    })
 }
 
 /// Keeps the devices that were given a name. The others are not written down.
 pub fn save(dir: &Path, store: &Store) -> Result<(), String> {
-    let named = Store { next: store.next, devices: store.devices.iter().filter(|d| !d.name.is_empty()).cloned().collect() };
+    let named = Store { next: store.next, home: store.home, devices: store.devices.iter().filter(|d| !d.name.is_empty()).cloned().collect() };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&named).map_err(|e| e.to_string())?;
     // Written beside it and moved over, so a crash halfway can't lose the names.
@@ -116,7 +124,7 @@ mod tests {
         assert_ne!(a, b);
         s.rename(b, "Porch", Kind::Camera).unwrap();
         save(&d, &s).unwrap();
-        let mut back = load(&d);
+        let mut back = load(&d).unwrap();
         assert_eq!(back.id_of(B), b);
         assert_eq!(back.given(b).unwrap().name, "Porch");
         assert_eq!(back.given(b).unwrap().kind, Kind::Camera);
@@ -130,7 +138,7 @@ mod tests {
         let mut s = Store::default();
         s.id_of(A);
         save(&d, &s).unwrap();
-        assert!(load(&d).devices.is_empty());
+        assert!(load(&d).unwrap().devices.is_empty());
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -152,8 +160,17 @@ mod tests {
         let d = dir("bad");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(FILE), "not json").unwrap();
-        assert_eq!(load(&d), Store::default());
+        assert_eq!(load(&d).unwrap(), Store::default());
         assert_eq!(std::fs::read_to_string(d.join("home-devices.json.bad")).unwrap(), "not json");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_not_taken_for_an_empty_one() {
+        let d = dir("locked");
+        // A folder in its place: there, but not readable as a file.
+        std::fs::create_dir_all(d.join(FILE)).unwrap();
+        assert!(load(&d).is_err());
         std::fs::remove_dir_all(&d).ok();
     }
 

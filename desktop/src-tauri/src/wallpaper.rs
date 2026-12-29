@@ -80,8 +80,21 @@ pub fn wallpaper_status(app: AppHandle) -> Status {
 /// Turns wallpaper mode on or off. The loop acts on it within a second.
 #[tauri::command]
 pub fn wallpaper_set(app: AppHandle, on: bool) -> Result<Status, String> {
-    write(&crate::app_dir(&app), on).map_err(|e| e.to_string())?;
-    Ok(Status { on, ..status(&app) })
+    let s = set(&app, on)?;
+    // Turned off from its own menu with the window closed, the app would be gone from sight.
+    if !on {
+        use tauri::Manager;
+        if app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true)) {
+            wallpaper_open_app(app)?;
+        }
+    }
+    Ok(s)
+}
+
+/// The setting alone. The deck's Globe key uses it: a key press must not bring up a window.
+pub fn set(app: &AppHandle, on: bool) -> Result<Status, String> {
+    write(&crate::app_dir(app), on).map_err(|e| e.to_string())?;
+    Ok(Status { on, ..status(app) })
 }
 
 fn write(dir: &std::path::Path, on: bool) -> std::io::Result<()> {
@@ -122,13 +135,17 @@ pub const WINDOW_FLAG: &str = "--window";
 /// Opens the window after all if the wallpaper hasn't come up by now: the app must never be
 /// running with nothing to see.
 #[cfg(windows)]
-pub fn or_window(app: &AppHandle) {
+pub fn or_window(app: &AppHandle, quietly: bool) {
     use tauri::Manager;
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(30));
         if on(&app) && !app.state::<Arc<Wallpaper>>().showing.load(Ordering::Relaxed) {
-            let _ = wallpaper_open_app(app);
+            // At sign-in only its taskbar button comes back: the window is still minimized.
+            let _ = match app.get_webview_window("main") {
+                Some(main) if quietly => main.show().map_err(|e| e.to_string()),
+                _ => wallpaper_open_app(app),
+            };
         }
     });
 }

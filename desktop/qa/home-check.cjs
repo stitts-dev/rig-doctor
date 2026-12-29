@@ -74,26 +74,30 @@ const faults = (page) => page.evaluate(() => {
   // With the mouse alone, on the wallpaper.
   let page = await open(browser, 'wallpaper.html', 1480, 920);
   await home(page);
+  ok(await page.isHidden('[data-key="yes"]'), 'nothing is asked before Find devices is pressed');
   ok(await page.locator('#home input, #home textarea').count() === 0, 'nothing on the wallpaper asks for the keyboard');
   await row(page, 'ends in .42').getByRole('button').click();
-  ok(await page.locator('.hv-pick button').first().textContent() === 'Camera', 'the likely answer comes first');
+  ok(await page.locator('.hv-row .hv-pick button').first().textContent() === 'Camera', 'the likely answer comes first');
   await page.screenshot({ path: path.join(OUT, 'wallpaper-naming.png') });
   await page.waitForTimeout(16000);
-  ok(await page.locator('.hv-pick').count() === 1, 'the choices survive the 15-second refresh');
-  await page.locator('.hv-pick button', { hasText: 'Camera' }).click();
+  ok(await page.locator('.hv-row .hv-pick').count() === 1, 'the choices survive the 15-second refresh');
+  await page.locator('.hv-row .hv-pick button', { hasText: 'Camera' }).click();
   await page.waitForTimeout(300);
   ok(await page.locator('.hv-group', { hasText: 'Cameras' }).locator('.hv-row b').textContent() === 'Camera', 'named Camera, under Cameras');
   await row(page, 'ends in .57').getByRole('button').click();
-  await page.locator('.hv-pick button', { hasText: 'Camera' }).click();
+  await page.locator('.hv-row .hv-pick button', { hasText: 'Camera' }).click();
   await page.waitForTimeout(300);
   ok(await page.locator('.hv-row b', { hasText: 'Camera 2' }).count() === 1, 'the next one is Camera 2');
   await page.click('[data-key="find"]');
-  ok(await page.locator('[data-key="find"]').isDisabled(), 'Find devices rests while it looks');
+  ok((await page.textContent('.hv-say')).includes('Is this your home network?'), 'the first look asks whether this is home');
+  await page.screenshot({ path: path.join(OUT, 'wallpaper-ask.png') });
+  await page.click('[data-key="yes"]');
+  ok(await page.getAttribute('[data-key="find"]', 'aria-disabled') === 'true', 'Find devices rests while it looks');
   await page.waitForTimeout(1800);
   ok((await page.textContent('.hv-say')).includes('Found 1 new device'), 'says what it found');
   ok(await row(page, 'Looks like a light').textContent().then((t) => t.includes('Supports Matter')), 'a guess reads as a guess');
   await page.screenshot({ path: path.join(OUT, 'wallpaper-found.png') });
-  const [box] = await Promise.all([page.waitForEvent('popup'), row(page, 'Looks like a light').getByRole('button').click().then(() => page.locator('.hv-pick button', { hasText: 'Type' }).click())]);
+  const [box] = await Promise.all([page.waitForEvent('popup'), row(page, 'Looks like a light').getByRole('button').click().then(() => page.locator('.hv-row .hv-pick button', { hasText: 'Type' }).click())]);
   await box.setViewportSize({ width: 380, height: 214 });
   await box.waitForTimeout(800);
   await box.screenshot({ path: path.join(OUT, 'naming.png') });
@@ -101,11 +105,18 @@ const faults = (page) => page.evaluate(() => {
   await page.click('[data-handle]');
   ok(await page.locator('#menu [role="switch"][data-layer]').count() === 3, "the menu shows only the home view's switches there");
   for (const l of ['agents', 'devices']) await page.click(`#menu [data-layer="${l}"]`);
-  ok(await page.evaluate(() => !document.body.classList.contains('in')), 'with both lists off it goes back to the world');
+  ok((await page.textContent('.hv-body')).includes('Both lists are turned off') && await page.isVisible('#nav'), 'with both lists off it says how to turn them on');
+  await page.click('#nav button:nth-child(1)');
+  await page.click('#nav button:nth-child(2)');
+  await page.click('[data-handle]');
+  await page.click('#menu [data-layer="devices"]');
+  ok(await page.locator('.hv-devices').count() === 1, 'and they can be turned on again');
   await page.close();
 
   // By keyboard, in the app's window.
   page = await open(browser, '', 1480, 920);
+  const left = () => page.evaluate(() => document.getElementById('app').classList.contains('left-open'));
+  if (!await left()) await page.click('#dockLeft');
   await home(page);
   await page.focus('[data-key="name-2"]');
   await page.keyboard.press('Enter');
@@ -113,13 +124,25 @@ const faults = (page) => page.evaluate(() => {
   await page.keyboard.press('Escape');
   ok(await page.evaluate(() => document.activeElement.dataset.key === 'name-2' && document.body.classList.contains('in')), 'Escape closes the choices and stays');
   await page.keyboard.press('Escape');
-  ok(await page.evaluate(() => !document.body.classList.contains('in')), 'Escape again goes back to the world');
+  ok(await page.evaluate(() => !document.body.classList.contains('in') && document.activeElement.closest('#nav') != null), 'Escape again goes back to the world and keeps the focus');
+  ok(await left(), 'and leaves the side panel as it was');
   await page.click('[data-handle]');
   await page.click('[data-group="Space"]');
   await page.screenshot({ path: path.join(OUT, 'app-menu.png') });
   await page.click('[data-layer="moon"]');
   ok((await page.textContent('[data-group="Space"]')).includes('4 of 5'), 'the group counts what is on');
   ok(await page.evaluate(() => document.activeElement.dataset.layer) === 'moon', 'and keeps its place');
+  await page.close();
+
+  // A slow look at the devices that comes back after a name was given.
+  page = await open(browser, 'wallpaper.html', 1480, 920, `;window.__hold = (ms) => { const f = structuredClone; let once = true; window.structuredClone = (x) => { if (once && x === homeDevices) { once = false; const old = f(x); return { then: (r) => setTimeout(() => r(old), ms) }; } return f(x); }; };`);
+  await page.evaluate(() => window.__hold(3000));
+  await page.click('#nav button:nth-child(2)');
+  await page.waitForTimeout(300);
+  await page.click('[data-key="name-2"]');
+  await page.locator('.hv-row .hv-pick button', { hasText: 'Camera' }).click();
+  await page.waitForTimeout(4000);
+  ok(await page.locator('.hv-row b').filter({ hasText: /^Camera$/ }).count() === 1, 'a late answer does not undo a new name');
   await page.close();
 
   // Many devices, a hostile name, and nothing at all.

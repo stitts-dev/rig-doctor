@@ -63,19 +63,31 @@ export class HomeView {
   /** The device whose choices are open. */
   private naming: number | null = null;
   private looking = false;
+  /** Asking whether this network is home, before the first look round it. */
+  private asking = false;
   private note = "";
   private body = el("div", { cls: "hv-body" });
   private say = el("p", { cls: "hv-say" });
   private find = el("button", { cls: "hv-btn hv-main", key: "find", click: () => void this.look() });
 
+  private confirm = el(
+    "div",
+    { cls: "hv-pick" },
+    el("button", { cls: "hv-btn hv-main", text: "Yes, look now", key: "yes", click: () => void this.look(true) }),
+    el("button", { cls: "hv-btn", text: "Cancel", key: "no", click: () => this.ask(false) }),
+  );
+
   constructor(root: HTMLElement, private o: HomeOptions) {
     this.say.setAttribute("role", "status");
-    root.append(el("div", { cls: "hv" }, el("header", { cls: "hv-head" }, el("h1", { text: "Home" }), this.say, this.find), this.body));
-    root.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || this.naming == null) return;
-      e.stopPropagation();
-      this.choose(null);
-    });
+    root.append(el("div", { cls: "hv" }, el("header", { cls: "hv-head" }, el("h1", { text: "Home" }), this.say, this.find, this.confirm), this.body));
+  }
+
+  /** Closes what is open in the page. False when nothing was. */
+  cancel(): boolean {
+    if (this.naming == null && !this.asking) return false;
+    if (this.asking) this.ask(false);
+    else this.choose(null);
+    return true;
   }
 
   update(agents: Agent[], devices: Device[], show: Show): void {
@@ -88,16 +100,20 @@ export class HomeView {
 
   /** Writes the page again, but only when something on it changed. Focus and scroll stay put. */
   private draw(): void {
-    const now = JSON.stringify([this.agents, this.devices, this.show, this.naming, this.looking, this.note]);
+    const now = JSON.stringify([this.agents, this.devices, this.show, this.naming, this.looking, this.asking, this.note]);
     if (now === this.drawn) return;
     this.drawn = now;
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
     const scrolled = this.body.scrollTop;
     this.say.textContent = this.note;
     this.find.hidden = !this.show.devices;
-    this.find.disabled = this.looking;
+    // Not `disabled`, which would drop the focus.
+    this.find.setAttribute("aria-disabled", String(this.looking));
+    this.find.hidden ||= this.asking;
+    this.confirm.hidden = !this.asking || !this.show.devices;
     this.find.textContent = this.looking ? "Looking…" : "Find devices";
     this.body.replaceChildren(...[this.show.agents ? this.agentList() : null, this.show.devices ? this.deviceList() : null].filter((n) => !!n));
+    if (!this.show.agents && !this.show.devices) this.body.append(el("p", { cls: "hv-none", text: "Both lists are turned off. Turn them on in the menu, bottom right." }));
     this.body.classList.toggle("one", !(this.show.agents && this.show.devices));
     this.body.scrollTop = scrolled;
     if (focused) this.body.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
@@ -210,12 +226,23 @@ export class HomeView {
     }
   }
 
-  private async look(): Promise<void> {
+  private ask(on: boolean): void {
+    this.asking = on;
+    this.tell(on ? "Is this your home network? Rig Doctor will look at every device on it. It signs in to nothing." : "");
+    (on ? this.confirm.querySelector("button")! : this.find).focus();
+  }
+
+  private async look(isHome = false): Promise<void> {
     if (this.looking) return;
     this.looking = true;
+    this.asking = false;
     this.tell("Looking round your network. This takes up to a minute.");
     try {
-      const f = await this.o.call<{ new: number; cut_short: boolean }>("home_scan");
+      const f = await this.o.call<{ ask: boolean; new: number; cut_short: boolean }>("home_scan", { isHome });
+      if (f.ask) {
+        this.looking = false;
+        return this.ask(true);
+      }
       const found = f.new ? `Found ${f.new} new device${f.new === 1 ? "" : "s"}.` : "Nothing new found.";
       this.note = f.cut_short ? `Stopped because a game started. ${found}` : found;
       await this.o.refresh();

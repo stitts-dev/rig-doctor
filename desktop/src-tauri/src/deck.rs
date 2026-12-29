@@ -302,7 +302,7 @@ impl Host for App {
             "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
             "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
             "/clip/stop" => crate::desk::stop_replay().map(|_| json!({ "ok": true })),
-            "/globe" => crate::wallpaper::wallpaper_set(self.app.clone(), !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
+            "/globe" => crate::wallpaper::set(&self.app, !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
             "/work" => crate::desk::toggle_work(&self.work).map(|_| json!({ "ok": true })),
             _ => return None,
         })

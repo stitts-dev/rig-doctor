@@ -78,22 +78,44 @@ fn question() -> Vec<u8> {
     let mut q = vec![0, 0, 0, 0, 0, SERVICES.len() as u8, 0, 0, 0, 0, 0, 0];
     for s in SERVICES {
         q.extend(encoded(s));
-        // PTR, and an answer straight back to this socket.
-        q.extend([5, b'l', b'o', b'c', b'a', b'l', 0, 0, 12, 0x80, 1]);
+        q.extend(LOCAL_PTR);
     }
     q
 }
+
+/// ".local", then PTR, then an answer straight back to this socket.
+const LOCAL_PTR: [u8; 11] = [5, b'l', b'o', b'c', b'a', b'l', 0, 0, 12, 0x80, 1];
 
 /// "_hue._tcp" as it stands in a DNS packet.
 fn encoded(service: &str) -> Vec<u8> {
     service.split('.').flat_map(|p| std::iter::once(p.len() as u8).chain(p.bytes())).collect()
 }
 
-/// The services a reply names. Only looked for, never unpacked: a reply is a stranger's bytes.
-fn services_in(reply: &[u8]) -> impl Iterator<Item = &'static str> + '_ {
-    // Second bit of the flags: an answer, not another device's question.
-    let answer = reply.len() > 12 && reply[2] & 0x80 != 0;
-    SERVICES.into_iter().filter(move |s| answer && { let e = encoded(s); reply.windows(e.len()).any(|w| w.eq_ignore_ascii_case(&e)) })
+/// The part of a reply after the questions it repeats. None for anything that isn't a reply.
+fn answers_in(reply: &[u8]) -> Option<&[u8]> {
+    if reply.len() < 12 || reply[2] & 0x80 == 0 {
+        return None;
+    }
+    let mut at = 12;
+    for _ in 0..u16::from_be_bytes([reply[4], reply[5]]) {
+        loop {
+            match *reply.get(at)? {
+                0 => break at += 1,
+                // The rest of the name is a pointer to one that came before.
+                n if n >= 0xc0 => break at += 2,
+                n => at += 1 + usize::from(n),
+            }
+        }
+        at += 4;
+    }
+    reply.get(at..)
+}
+
+/// The services a reply announces. A reply repeats what it was asked, so the questions are passed
+/// over. The rest is only looked through, never unpacked: a reply is a stranger's bytes.
+fn services_in(reply: &[u8]) -> Vec<&'static str> {
+    let Some(answers) = answers_in(reply) else { return Vec::new() };
+    SERVICES.into_iter().filter(|s| { let e = encoded(s); answers.windows(e.len()).any(|w| w.eq_ignore_ascii_case(&e)) }).collect()
 }
 
 fn listen(me: Ipv4Addr, stop: &AtomicBool, heard: &Mutex<HashMap<Ipv4Addr, Heard>>) -> std::io::Result<()> {
@@ -104,7 +126,7 @@ fn listen(me: Ipv4Addr, stop: &AtomicBool, heard: &Mutex<HashMap<Ipv4Addr, Heard
     let mut buf = [0u8; 9000];
     while Instant::now() < until && !stop.load(Ordering::Relaxed) {
         let Ok((n, SocketAddr::V4(from))) = s.recv_from(&mut buf) else { continue };
-        let found: Vec<_> = services_in(&buf[..n]).collect();
+        let found = services_in(&buf[..n]);
         if !found.is_empty() {
             heard.lock().unwrap_or_else(|e| e.into_inner()).entry(*from.ip()).or_default().announced.extend(found);
         }
@@ -218,11 +240,15 @@ mod tests {
     #[test]
     fn replies_are_read_and_questions_and_junk_are_not() {
         let mut r = question();
-        assert_eq!(services_in(&r).count(), 0, "a question is not an announcement");
+        assert!(services_in(&r).is_empty(), "a question is not an announcement");
         r[2] = 0x84;
-        assert_eq!(services_in(&r).count(), SERVICES.len());
-        assert_eq!(services_in(&[0x84; 5]).count(), 0);
-        assert_eq!(services_in(&[0xff; 600]).count(), 0);
+        assert!(services_in(&r).is_empty(), "nor is a reply that only repeats what it was asked");
+        r.extend(encoded("_matter._tcp"));
+        r.extend(LOCAL_PTR);
+        assert_eq!(services_in(&r), ["_matter._tcp"]);
+        for junk in [vec![0x84; 5], vec![0xff; 600], r[..20].to_vec()] {
+            assert!(services_in(&junk).is_empty());
+        }
     }
 
     #[test]

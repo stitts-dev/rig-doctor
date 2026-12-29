@@ -130,8 +130,9 @@ pub fn read_tail(path: &Path, max: u64) -> String {
 /// The Claude sessions running on this PC, from the files Claude keeps about them. With `said`
 /// off, no transcript is opened at all.
 #[tauri::command]
-pub async fn home_agents(said: bool) -> Vec<Agent> {
-    tauri::async_runtime::spawn_blocking(move || agents(said)).await.unwrap_or_default()
+pub async fn home_agents(window: WebviewWindow, said: bool) -> Result<Vec<Agent>, String> {
+    may(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || agents(said)).await.map_err(|e| e.to_string())
 }
 
 pub(crate) fn agents(said: bool) -> Vec<Agent> {
@@ -176,7 +177,7 @@ pub fn devices_from(me: &str, gateway: Option<Ipv4Addr>, rows: &[Neighbour], sto
             if router {
                 return Some("Router".into());
             }
-            name_of(r.ip).map(|n| n.split('.').next().unwrap_or("").to_string()).filter(|n| !n.is_empty())
+            name_of(r.ip).map(|n| n.split('.').next().unwrap_or("").to_string()).filter(|n| !n.is_empty() && !holds_address(n, r))
         });
         let heard = heard.get(&r.mac);
         out.push(Device {
@@ -192,6 +193,14 @@ pub fn devices_from(me: &str, gateway: Option<Ipv4Addr>, rows: &[Neighbour], sto
         });
     }
     out
+}
+
+/// Some routers name a device after its own address, which must not reach the page.
+fn holds_address(name: &str, r: &Neighbour) -> bool {
+    let plain: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let mac: String = r.mac.iter().map(|b| format!("{b:02x}")).collect();
+    let ip = r.ip.octets();
+    plain.contains(&mac) || plain.contains(&ip.map(|o| o.to_string()).concat()) || plain.contains(&ip.map(|o| format!("{o:03}")).concat())
 }
 
 /// Not: entries not seen lately, and group and broadcast addresses, which are not devices.
@@ -215,11 +224,13 @@ const CHANGED: &str = "home-changed";
 const NAMING_WINDOW: &str = "naming";
 
 /// Runs `f` with what is known, read from the file the first time.
-fn with_known<T>(app: &AppHandle, f: impl FnOnce(&mut Store, &mut HashMap<[u8; 6], Heard>) -> T) -> T {
+fn with_known<T>(app: &AppHandle, f: impl FnOnce(&mut Store, &mut HashMap<[u8; 6], Heard>) -> T) -> Result<T, String> {
     let mut all: MutexGuard<Option<Known>> = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     let k = all.get_or_insert_with(Default::default);
-    let store = k.store.get_or_insert_with(|| crate::devices::load(&crate::app_dir(app)));
-    f(store, &mut k.heard)
+    if k.store.is_none() {
+        k.store = Some(crate::devices::load(&crate::app_dir(app)).map_err(|e| format!("The saved names can't be read just now: {e}"))?);
+    }
+    Ok(f(k.store.get_or_insert_default(), &mut k.heard))
 }
 
 /// Only the windows that show the home view may change it or look round the network.
@@ -233,8 +244,9 @@ fn may(label: &str) -> Result<(), String> {
 
 /// The devices this PC has lately seen on its network.
 #[tauri::command]
-pub async fn home_devices(app: AppHandle) -> Vec<Device> {
-    tauri::async_runtime::spawn_blocking(move || devices(&app)).await.unwrap_or_default()
+pub async fn home_devices(app: AppHandle, window: WebviewWindow) -> Result<Vec<Device>, String> {
+    may(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || devices(&app)).await.map_err(|e| e.to_string())?
 }
 
 /// Gives a device a name and says what it is.
@@ -245,7 +257,7 @@ pub fn home_name(app: AppHandle, window: WebviewWindow, id: u32, name: String, k
         let before = store.clone();
         store.rename(id, &name, kind)?;
         crate::devices::save(&crate::app_dir(&app), store).inspect_err(|_| *store = before)
-    })?;
+    })??;
     let _ = app.emit(CHANGED, ());
     if window.label() == NAMING_WINDOW {
         let _ = window.close();
@@ -286,12 +298,13 @@ pub async fn home_name_box(app: AppHandle, window: WebviewWindow, id: u32) -> Re
 
 /// Which device the naming box is for.
 #[tauri::command]
-pub fn home_naming(app: AppHandle) -> Option<Naming> {
-    let id = (*NAMING.lock().unwrap_or_else(|e| e.into_inner()))?;
-    Some(with_known(&app, |store, _| {
+pub fn home_naming(app: AppHandle, window: WebviewWindow) -> Result<Option<Naming>, String> {
+    may(window.label())?;
+    let Some(id) = *NAMING.lock().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
+    with_known(&app, |store, _| {
         let given = store.given(id);
-        Naming { id, name: given.map(|d| d.name.clone()).unwrap_or_default(), kind: given.map(|d| d.kind) }
-    }))
+        Some(Naming { id, name: given.map(|d| d.name.clone()).unwrap_or_default(), kind: given.map(|d| d.kind) })
+    })
 }
 
 #[tauri::command]
@@ -309,19 +322,22 @@ pub fn home_open_claude(window: WebviewWindow) -> Result<(), String> {
 }
 
 /// What a look round the network came to.
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Default, PartialEq)]
 pub struct Found {
+    /// Nothing was looked at: this network hasn't been said to be home yet.
+    pub ask: bool,
     /// Devices that were not on the list before.
     pub new: usize,
     /// A game started, so it ended early.
     pub cut_short: bool,
 }
 
-/// Find devices: looks round the home network once. Never during a game, never twice at once.
+/// Find devices: looks round the home network once. Never during a game, never twice at once, and on
+/// a network not looked at before only once it was said to be home (`is_home`).
 #[tauri::command]
-pub async fn home_scan(app: AppHandle, window: WebviewWindow) -> Result<Found, String> {
+pub async fn home_scan(app: AppHandle, window: WebviewWindow, is_home: bool) -> Result<Found, String> {
     may(window.label())?;
-    tauri::async_runtime::spawn_blocking(move || find(&app)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || find(&app, is_home)).await.map_err(|e| e.to_string())?
 }
 
 /// Lets the next look start, however this one ended.
@@ -332,31 +348,44 @@ impl Drop for Looking {
     }
 }
 
-fn find(app: &AppHandle) -> Result<Found, String> {
+fn find(app: &AppHandle, is_home: bool) -> Result<Found, String> {
     // The list comes from Windows' own neighbour table: elsewhere there is nothing to add to.
     if !cfg!(windows) {
         return Err("Finding devices works on Windows only for now.".into());
     }
-    scan::allowed(crate::panel::running_game().as_deref(), false)?;
+    let dir = crate::app_dir(app);
+    scan::allowed(crate::update::game_now(&dir).as_deref(), false)?;
     scan::allowed(None, LOOKING.swap(true, Ordering::AcqRel))?;
     let _looking = Looking;
     let (me, prefix) = scan::here().ok_or("This PC isn't connected to a network.")?;
     let targets = scan::targets(me, prefix)?;
+    // Without a router of its own this is a VPN's tunnel, not a home.
+    let (gateway, seen) = neighbours().ok_or("This PC isn't connected to a network.")?;
+    let router = seen.iter().find(|r| Some(r.ip) == gateway && r.mac != [0; 6]).map(|r| r.mac).ok_or("No home router found. If a VPN is on, turn it off and try again.")?;
+    if with_known(app, |store, _| store.home)? != Some(router) {
+        if !is_home {
+            return Ok(Found { ask: true, ..Default::default() });
+        }
+        with_known(app, |store, _| {
+            store.home = Some(router);
+            crate::devices::save(&dir, store)
+        })??;
+    }
     let rows = || -> Vec<Neighbour> {
         neighbours().map(|(_, r)| r).unwrap_or_default().into_iter().filter(is_device).collect()
     };
     let before: HashSet<[u8; 6]> = rows().iter().map(|r| r.mac).collect();
     let cut_short = AtomicBool::new(false);
     let answers = scan::look(me, &targets, || {
-        let game = crate::panel::running_game().is_some();
+        let game = crate::update::game_now(&dir).is_some();
         cut_short.fetch_or(game, Ordering::Relaxed);
         game
     });
     // An answer is kept under the device's hardware address: its network address can move.
     let after = rows();
-    with_known(app, |_, heard| heard.extend(after.iter().filter_map(|r| answers.get(&r.ip).map(|h| (r.mac, h.clone())))));
+    with_known(app, |_, heard| heard.extend(after.iter().filter_map(|r| answers.get(&r.ip).map(|h| (r.mac, h.clone())))))?;
     let new = after.iter().map(|r| r.mac).collect::<HashSet<_>>().difference(&before).count();
-    Ok(Found { new, cut_short: cut_short.into_inner() })
+    Ok(Found { ask: false, new, cut_short: cut_short.into_inner() })
 }
 
 #[cfg(not(windows))]
@@ -368,12 +397,12 @@ fn neighbours() -> Option<(Option<Ipv4Addr>, Vec<Neighbour>)> {
 use win::neighbours;
 
 #[cfg(not(windows))]
-fn devices(_: &AppHandle) -> Vec<Device> {
-    Vec::new()
+fn devices(_: &AppHandle) -> Result<Vec<Device>, String> {
+    Ok(Vec::new())
 }
 
 #[cfg(windows)]
-fn devices(app: &AppHandle) -> Vec<Device> {
+fn devices(app: &AppHandle) -> Result<Vec<Device>, String> {
     let me = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into());
     // No way out (offline): this PC alone.
     let (gateway, rows) = neighbours().unwrap_or_default();
@@ -584,6 +613,15 @@ mod tests {
         store.rename(id, "Porch", Kind::Camera).unwrap();
         let d = devices_from("PC", None, &rows, &mut store, &HashMap::new(), &network);
         assert_eq!((d[1].id, d[1].name.as_str(), d[1].kind, d[1].ends), (id, "Porch", Some(Kind::Camera), None));
+    }
+
+    #[test]
+    fn a_name_made_of_its_address_is_no_name() {
+        for name in ["192-0-2-7", "dhcp-192-000-002-007", "cam-02005e010203", "02-00-5E-01-02-03"] {
+            let d = list("PC", None, &[n(7, 2, true)], &|_| Some(name.into()));
+            assert_eq!((d[1].name.as_str(), d[1].named), ("Unknown device", false), "{name}");
+        }
+        assert!(list("PC", None, &[n(7, 2, true)], &|_| Some("tv-2020".into()))[1].named);
     }
 
     #[test]

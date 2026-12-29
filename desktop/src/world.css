@@ -7,7 +7,6 @@ body.in #home { opacity: 1; pointer-events: auto; transform: none; }
 body.in .wp-region, body.in .wp-sat, body.in .float-tooltip-kap { opacity: 0 !important; pointer-events: none; }
 /* World and Home: always in the same corner, whichever is open. */
 .wp-nav { position: fixed; left: 28px; bottom: 96px; z-index: 6; display: flex; gap: 2px; padding: 3px; background: rgba(0, 0, 0, 0.8); border: 1px solid var(--line-2); border-radius: 5px; }
-.wp-nav[hidden] { display: none; }
 .wp-nav button { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 14px; background: transparent; border: 0; border-radius: 3px; color: var(--ink-2); font: 14px var(--sans); cursor: pointer; transition: background .12s, color .12s; }
 .wp-nav button:hover { color: var(--ink); background: #111111; }
 .wp-nav button[aria-pressed="true"] { background: var(--ink); color: #000000; }
@@ -18,7 +17,7 @@ body.in .wp-region, body.in .wp-sat, body.in .float-tooltip-kap { opacity: 0 !im
 
 /* The home view (src/home-view.ts). Clear of the switch and the menu at the bottom. */
 .hv { box-sizing: border-box; height: 100%; max-width: 1360px; margin: 0 auto; padding: 40px 28px 152px; display: flex; flex-direction: column; gap: 20px; color: var(--ink); font: 14px/1.4 var(--sans); }
-.hv button[hidden] { display: none; }
+.hv [hidden] { display: none; }
 .hv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 .hv h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
 .hv-say { flex: 1; margin: 0; color: var(--ink-2); }
@@ -42,7 +41,7 @@ body.in .wp-region, body.in .wp-sat, body.in .float-tooltip-kap { opacity: 0 !im
 .hv-none { margin: 0; padding: 10px 0; color: var(--ink-2); }
 .hv-btn { flex: none; min-height: 40px; padding: 0 14px; background: transparent; border: 1px solid #3a3a3a; border-radius: 4px; color: var(--ink); font: 14px var(--sans); cursor: pointer; transition: border-color .12s; }
 .hv-btn:hover { border-color: var(--ink-2); }
-.hv-btn:disabled { opacity: 0.6; cursor: default; }
+.hv-btn[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 .hv-main { background: var(--ink); border-color: var(--ink); color: #000000; font-weight: 600; }
 .hv-quiet { border-color: transparent; color: var(--ink-2); }
 @media (max-width: 900px) { .hv-body { grid-template-columns: minmax(0, 1fr); } }

@@ -44,6 +44,7 @@ const homeDevices: Device[] = [
   device(4, "Unknown device", { named: false, ends: 57 }),
 ];
 let homeNaming = 0;
+let homeSaid = false;
 
 // ---------- replay session ----------
 // Synthetic: a home near Columbus, OH on a made-up cable ISP (AS64500, documentation ASN).
@@ -506,10 +507,12 @@ function mockBackend(): Backend {
         case "wallpaper_active":
           return true as T;
         case "home_scan":
+          if (!args.isHome && !homeSaid) return { ask: true, new: 0, cut_short: false } as T;
+          homeSaid = true;
           await new Promise((r) => setTimeout(r, 1200));
-          if (homeDevices.some((d) => d.id === 5)) return { new: 0, cut_short: false } as T;
+          if (homeDevices.some((d) => d.id === 5)) return { ask: false, new: 0, cut_short: false } as T;
           homeDevices.push(device(5, "Unknown device", { named: false, hint: "light", speaks: "Matter", ends: 61 }));
-          return { new: 1, cut_short: false } as T;
+          return { ask: false, new: 1, cut_short: false } as T;
         case "ping_stats": {
           const avg = PING[args.host as string] ?? null;
           return { host: args.host, sent: 10, received: avg == null ? 0 : 10, min: avg, avg, max: avg, p95: avg, jitter: avg == null ? null : 2.1 } as PingStats as T;

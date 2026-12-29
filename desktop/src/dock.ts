@@ -67,7 +67,7 @@ export function mountDock(): void {
     });
   }
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || (!open.left && !open.right)) return;
+    if (e.key !== "Escape" || e.defaultPrevented || (!open.left && !open.right)) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
     open.left = open.right = false;

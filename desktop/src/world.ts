@@ -163,6 +163,10 @@ export function mountWorld(o: WorldOptions): World {
   let agents: Agent[] = [];
   let devices: Device[] = [];
   let devicesAt = 0;
+  /** Which look at this PC was asked for last, and which ones the lists are from. */
+  let homeAsked = 0;
+  let agentsFrom = 0;
+  let devicesFrom = 0;
   let inside = false;
   let diveTimer = 0;
   followPerf(app ? "app" : "wallpaper", globe);
@@ -282,14 +286,12 @@ export function mountWorld(o: WorldOptions): World {
     const count = document.createElement("span");
     count.textContent = `${waiting} waiting`;
     toHome.replaceChildren("Home", ...(waiting ? [count] : []));
-    // Nothing to show in there: no way in, and out if it was open.
-    o.nav.hidden = !prefs.agents && !prefs.devices;
     view.update(agents, devices, { agents: prefs.agents, devices: prefs.devices, said: prefs.said });
-    if (inside && o.nav.hidden) leaveHome();
   }
 
   /** Reads the sessions, and the devices when they are due. A list that can't be read keeps its last value. */
   async function refreshHome(): Promise<void> {
+    const mine = ++homeAsked;
     const now = Date.now();
     const due = prefs.devices && now - devicesAt > DEVICES_MS;
     if (due) devicesAt = now;
@@ -297,9 +299,10 @@ export function mountWorld(o: WorldOptions): World {
       prefs.agents ? call<Agent[]>("home_agents", { said: prefs.said }).catch(() => null) : null,
       due ? call<Device[]>("home_devices").catch(() => null) : null,
     ]);
-    if (a) agents = a;
-    if (d) devices = d;
-    else if (due) devicesAt = 0;
+    // An older look that comes back late must not write over a newer one, such as a name just given.
+    if (a && mine > agentsFrom) (agents = a), (agentsFrom = mine);
+    if (d && mine > devicesFrom) (devices = d), (devicesFrom = mine);
+    else if (due && !d && mine > devicesFrom) devicesAt = 0;
     if (active) drawHome();
   }
 
@@ -330,6 +333,7 @@ export function mountWorld(o: WorldOptions): World {
   function leaveHome(): void {
     if (!inside) return;
     inside = false;
+    if (o.homeEl.contains(document.activeElement)) toHome.focus();
     o.homeEl.inert = true;
     openPanel(false);
     drawing();
@@ -482,8 +486,11 @@ export function mountWorld(o: WorldOptions): World {
     if (!panel.hidden) {
       openPanel(false);
       handle.focus();
-    } else if (inside) leaveHome();
-  });
+    } else if (!inside) return;
+    else if (!view.cancel()) leaveHome();
+    // Used up here: the side panels close on Escape too. Hence also the early listener.
+    e.preventDefault();
+  }, true);
   // Which country the pointer is over: the land the globe draws, read again from the cache.
   void fetch("/countries.geojson")
     .then((r) => r.json())
