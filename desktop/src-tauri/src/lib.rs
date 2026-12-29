@@ -916,6 +916,7 @@ pub fn run() {
             wallpaper::wallpaper_status,
             wallpaper::wallpaper_set,
             wallpaper::wallpaper_active,
+            wallpaper::wallpaper_view,
             wallpaper::wallpaper_fit,
             wallpaper::wallpaper_open_app,
             wallpaper::wallpaper_satellites,

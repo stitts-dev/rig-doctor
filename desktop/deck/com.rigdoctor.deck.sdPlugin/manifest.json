@@ -3,7 +3,7 @@
   "Name": "Rig Doctor",
   "Category": "Rig Doctor",
   "Author": "Rig Doctor",
-  "Version": "1.0.0",
+  "Version": "1.1.0",
   "Description": "Live numbers from Rig Doctor, and control of its mini screen.",
   "Icon": "icons/plugin.png",
   "CategoryIcon": "icons/plugin.png",
@@ -22,7 +22,7 @@
       "UUID": "com.rigdoctor.deck.claude",
       "Icon": "icons/plugin.png",
       "Name": "Claude",
-      "Tooltip": "Sessions waiting on you. Press to open Claude.",
+      "Tooltip": "Sessions waiting on you. Press to open Claude, hold to show Home on the mini screen.",
       "States": [
         {
           "Image": "icons/plugin.png"
@@ -175,7 +175,7 @@
       "UUID": "com.rigdoctor.deck.globe",
       "Icon": "icons/plugin.png",
       "Name": "Globe wallpaper",
-      "Tooltip": "Turns the live globe wallpaper on or off.",
+      "Tooltip": "Switches the desktop between World and Home. Hold to turn the wallpaper off.",
       "States": [
         {
           "Image": "icons/plugin.png"

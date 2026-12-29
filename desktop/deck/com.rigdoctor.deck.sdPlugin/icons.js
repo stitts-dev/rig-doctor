@@ -15,6 +15,7 @@ globalThis.Icons = {
   check: { line: "M4 12.5l5.5 5.5L20 6.5" },
   trophy: { line: "M7 3h10v7a5 5 0 0 1-10 0zM7 5H3v1a4 4 0 0 0 4 4M17 5h4v1a4 4 0 0 1-4 4M12 15v5M8 21h8" },
   globe: { line: "M2.5 12a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0-19 0zM2.5 12h19M12 2.5c5.3 5 5.3 14 0 19M12 2.5c-5.3 5-5.3 14 0 19" },
+  house: { line: "M3 11.5L12 4l9 7.5M5.5 10v10h13V10M10 20v-5.5h4V20" },
   split: { line: "M3 4h18v16H3zM12 4v16" },
   main: { line: "M3 4h18v16H3zM14 4v16M14 12h7", fill: "M3 4h11v16H3z" },
   grid: { line: "M3 4h18v16H3zM12 4v16M3 12h18" },

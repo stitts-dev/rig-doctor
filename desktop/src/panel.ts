@@ -4,7 +4,10 @@
 //
 // The display has no touch, so nothing here waits for input: pages change by themselves, and a
 // problem (the line going down, the GPU running hot) brings its own page to the front.
-import { invoke } from "@tauri-apps/api/core";
+import { createBackend } from "./backend";
+import { readPrefs } from "./prefs";
+
+const api = await createBackend();
 
 interface Line {
   target: string;
@@ -27,6 +30,15 @@ interface InGame {
   loss_pct: number;
   history: number[];
 }
+interface Glance {
+  waiting: string[];
+  more: number;
+  since: number | null;
+  working: number;
+  devices: number;
+  unnamed: number;
+  looking: boolean;
+}
 interface Snapshot {
   mode: "idle" | "game";
   game: string | null;
@@ -40,22 +52,26 @@ interface Snapshot {
   down_mbps: number;
   up_mbps: number;
   ingame: InGame | null;
+  /** What is at this PC. Null in a game, unless the page is held. */
+  home: Glance | null;
   /** The page a deck key is holding, or null while pages change by themselves. */
   hold: Page | null;
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys";
+type Page = "clock" | "home" | "net" | "sys";
 
 /** Pages each mode moves through, with how long each stays up, in seconds. */
 const ROTATION: Record<Snapshot["mode"], [Page, number][]> = {
-  idle: [["clock", 40], ["sys", 10], ["net", 10]],
+  idle: [["clock", 40], ["home", 10], ["sys", 10], ["net", 10]],
   game: [["net", 20], ["sys", 10]],
 };
 /** Numbers older than this are shown as stale. The sampler writes once a second. */
 const STALE_MS = 5000;
 /** GPU temperature that brings the hardware page forward. */
 const GPU_HOT_C = 85;
+/** How long a session that just began to wait keeps the home page up. */
+const NEWS_MS = 15_000;
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T;
 const stage = $("stage");
@@ -102,12 +118,33 @@ let shown: Page = "clock";
 function show(page: Page, pages: Page[]): void {
   shown = page;
   stage.dataset.page = page;
-  for (const p of ["clock", "net", "sys"] as Page[]) $(`page-${p}`).setAttribute("aria-hidden", String(p !== page));
+  for (const p of ["clock", "home", "net", "sys"] as Page[]) $(`page-${p}`).setAttribute("aria-hidden", String(p !== page));
   if (dots.childElementCount !== pages.length) dots.replaceChildren(...pages.map(() => document.createElement("i")));
   [...dots.children].forEach((d, i) => d.classList.toggle("on", pages[i] === page));
 }
 
-/** Picks the page to show now: a problem's page first, then one held from the deck, else the mode's rotation. */
+/** The home page as the wallpaper's menu has it: a list turned off there is off here. */
+function homeOf(snap: Snapshot | null): Glance | null {
+  const { home } = snap ?? {};
+  if (!home) return null;
+  const p = readPrefs();
+  return { ...home, ...(p.agents ? {} : { waiting: [], more: 0, since: null, working: 0 }), ...(p.devices ? {} : { devices: 0, unnamed: 0 }) };
+}
+
+/** When the newest wait already known began, and until when news of a newer one is up. */
+let known: number | null = null;
+let newsUntil = 0;
+
+/** A session that began to wait since the last look. Those waiting when the panel starts are not news. */
+function notice(home: Glance | null): void {
+  if (!home) return;
+  const since = home.since ?? 0;
+  if (known != null && since > known) newsUntil = Date.now() + NEWS_MS;
+  known = Math.max(known ?? 0, since);
+  if (!home.waiting.length) newsUntil = 0;
+}
+
+/** Picks the page to show now: a problem's page first, then one held from the deck, then news from home, else the mode's rotation. */
 function advance(snap: Snapshot | null): void {
   const next = snap?.mode ?? "idle";
   if (next !== mode) {
@@ -115,14 +152,19 @@ function advance(snap: Snapshot | null): void {
     step = 0;
     stepStarted = Date.now();
   }
-  const rotation = ROTATION[mode];
+  const home = homeOf(snap);
+  notice(home);
+  // Home has its turn only with something to say, and never in a game.
+  const quiet = !home || !(home.waiting.length || home.working || home.unnamed || home.looking);
+  const rotation = ROTATION[mode].filter(([p]) => p !== "home" || !quiet);
+  step %= rotation.length;
   if (Date.now() - stepStarted >= rotation[step][1] * 1000) {
     step = (step + 1) % rotation.length;
     stepStarted = Date.now();
   }
   const pages = rotation.map(([p]) => p);
   const pinned: Page | null = snap && !snap.line.online ? "net" : snap?.gpu && snap.gpu.temp_c >= GPU_HOT_C ? "sys" : null;
-  show(pinned ?? snap?.hold ?? rotation[step][0], pages);
+  show(pinned ?? snap?.hold ?? (mode === "idle" && home && (home.looking || Date.now() < newsUntil) ? "home" : null) ?? rotation[step][0], pages);
 }
 
 // ---------- rendering ----------
@@ -178,7 +220,7 @@ function render(snap: Snapshot): void {
   const idle = snap.mode === "idle";
 
   // Header and footer: what the panel is reacting to.
-  text("ctx", idle ? (shown === "clock" ? dateLine() : (snap.focus ?? "Desktop")) : (snap.game ?? "Game"));
+  text("ctx", idle ? (shown === "clock" ? dateLine() : shown === "home" ? "Home" : (snap.focus ?? "Desktop")) : (snap.game ?? "Game"));
   text("note", !line.online ? "No internet" : gpu && gpu.temp_c >= GPU_HOT_C ? "GPU hot" : snap.hold ? "Held" : "");
 
   // Clock page strip.
@@ -188,6 +230,31 @@ function render(snap: Snapshot): void {
   else text("idleGpu", DASH);
   unit("idleCpu", String(Math.round(snap.cpu_pct)), "%");
   unit("idleRam", snap.ram_used_gb.toFixed(1), "GB");
+
+  // Home page: names, because the deck's Claude key already has the count.
+  const home = homeOf(snap);
+  if (home) {
+    const rows: [string, boolean][] = home.waiting.map((n) => [n, false]);
+    if (home.more) rows.splice(3, 1, [`and ${home.more + 1} more`, true]);
+    if (!rows.length) rows.push([home.looking ? "Looking round your network" : home.working ? "Nothing needs you" : "All quiet", true]);
+    text("homeLabel", home.waiting.length ? "Waiting on you" : home.looking ? "Find devices" : "Agents");
+    const names = $("homeNames");
+    const now = JSON.stringify(rows);
+    if (names.dataset.now !== now) {
+      names.dataset.now = now;
+      names.replaceChildren(
+        ...rows.map(([name, soft]) => {
+          const li = document.createElement("li");
+          li.textContent = name;
+          li.classList.toggle("quiet", soft);
+          return li;
+        }),
+      );
+    }
+    text("homeWorking", String(home.working));
+    text("homeDevices", home.devices ? String(home.devices) : DASH);
+    text("homeUnnamed", home.devices ? String(home.unnamed) : DASH);
+  }
 
   // Network page. League writes its own in-game ping; for every other game the only honest
   // number is this line's ping to the internet, and the label says which one is on screen.
@@ -247,7 +314,7 @@ async function poll(): Promise<void> {
   if (busy) return;
   busy = true;
   try {
-    const snap = await invoke<Snapshot>("panel_snapshot", { shown });
+    const snap = await api.call<Snapshot>("panel_snapshot", { shown });
     // A sampler that has stopped writing leaves old numbers behind: treat them as no data.
     last = snap.age_ms <= STALE_MS ? snap : null;
   } catch {

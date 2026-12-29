@@ -45,6 +45,9 @@ const homeDevices: Device[] = [
 ];
 let homeNaming = 0;
 let homeSaid = false;
+/** Set by qa/panel-check.cjs. */
+const replayPanel: Record<string, unknown> = {};
+(globalThis as { replayPanel?: unknown }).replayPanel = replayPanel;
 
 // ---------- replay session ----------
 // Synthetic: a home near Columbus, OH on a made-up cable ISP (AS64500, documentation ASN).
@@ -499,6 +502,15 @@ function mockBackend(): Backend {
           const d = homeDevices.find((x) => x.id === homeNaming) ?? homeDevices[2];
           return { id: d.id, name: d.kind ? d.name : "", kind: d.kind } as T;
         }
+        case "panel_snapshot":
+          return {
+            mode: "idle", game: null, league: false, focus: "Desktop", cpu_pct: 12, ram_used_gb: 14.2, ram_total_gb: 32, gpu: { temp_c: 41, util_pct: 6, vram_used_gb: 1.4, vram_total_gb: 6 },
+            down_mbps: 1.2, up_mbps: 0.3, ingame: null, hold: null, age_ms: 100,
+            line: { target: "192.0.2.1", last_ms: 14, avg_ms: 15, jitter_ms: 1.1, loss_pct: 0, online: true, history: Array.from({ length: 60 }, (_, i) => 14 + (i % 5)) },
+            home: { waiting: ["docs"], more: 0, since: 1, working: 1, devices: homeDevices.length, unnamed: homeDevices.filter((d) => !d.named).length, looking: false },
+            ...replayPanel,
+          } as T;
+        case "wallpaper_view":
         case "home_naming_close":
         case "home_open_claude":
         case "wallpaper_fit":

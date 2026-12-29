@@ -16,6 +16,14 @@ the desktop, with the globe still what shows first and the app's window kept for
 - A guess is worded as a guess ("Looks like a camera") until the device is named.
 - Cameras and lights are named and grouped here. Seeing and controlling them comes later.
 
+## The mini screen and the deck
+
+The wallpaper is where you act, the mini screen is what you glance at, the deck steers both.
+
+- Mini screen: a Home page with the names of the sessions waiting, and counts of devices. It comes up by itself when a session starts to wait, never in a game.
+- Deck: all 15 keys stay where they are. Globe goes between World and Home. Holding Claude brings Home up on the mini screen. The mini screen key steps through Home like the other pages.
+- The deck has the count, the mini screen has the names, so nothing is on both.
+
 ## Approaches considered
 
 | | Trade-off |
@@ -30,3 +38,4 @@ the desktop, with the globe still what shows first and the app's window kept for
 - The window does open on the very first start. An app that shows nothing looks broken.
 - Only named devices are saved.
 - `home.rs` holds the commands, `devices.rs` the names, `scan.rs` the look round the network.
+- The Globe key used to turn the wallpaper on and off. That moves to a hold, since the wallpaper is now always there.

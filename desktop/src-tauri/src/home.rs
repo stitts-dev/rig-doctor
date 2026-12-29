@@ -12,6 +12,7 @@ use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 /// A session whose turn ended longer ago than this is no longer "waiting": it was likely left open.
@@ -258,6 +259,7 @@ pub fn home_name(app: AppHandle, window: WebviewWindow, id: u32, name: String, k
         store.rename(id, &name, kind)?;
         crate::devices::save(&crate::app_dir(&app), store).inspect_err(|_| *store = before)
     })??;
+    count_again();
     let _ = app.emit(CHANGED, ());
     if window.label() == NAMING_WINDOW {
         let _ = window.close();
@@ -312,6 +314,70 @@ pub fn home_naming_close(window: WebviewWindow) {
     if window.label() == NAMING_WINDOW {
         let _ = window.close();
     }
+}
+
+/// Home at a glance, for the mini screen. Names of sessions and counts, never what was said: the
+/// small screen is in view of anyone at the desk.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Glance {
+    /// The sessions waiting, the newest first, and how many there wasn't room for.
+    pub waiting: Vec<String>,
+    pub more: usize,
+    /// When the newest of them began to wait, in Unix milliseconds.
+    pub since: Option<u64>,
+    pub working: usize,
+    pub devices: usize,
+    pub unnamed: usize,
+    /// Find devices is looking.
+    pub looking: bool,
+}
+
+const GLANCE_NAMES: usize = 4;
+/// Reading the sessions lists every process, so the mini screen and the deck share one look.
+const AGENTS_EVERY: Duration = Duration::from_secs(5);
+const DEVICES_EVERY: Duration = Duration::from_secs(60);
+static RECENT: Mutex<Option<(Instant, Vec<Agent>)>> = Mutex::new(None);
+/// How many devices there are, and how many have no name. Empty when it has to be counted again.
+static COUNTED: Mutex<Option<(Instant, usize, usize)>> = Mutex::new(None);
+
+/// What `f` does with the sessions, read again only when the last look is old. Without what they said.
+pub(crate) fn recent<T>(f: impl FnOnce(&[Agent]) -> T) -> T {
+    let mut slot = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_none_or(|(at, _)| at.elapsed() >= AGENTS_EVERY) {
+        *slot = Some((Instant::now(), agents(false)));
+    }
+    f(slot.as_ref().map_or(&[], |(_, a)| a))
+}
+
+fn count_again() {
+    *COUNTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+pub fn glance_of(agents: &[Agent], devices: usize, unnamed: usize, looking: bool) -> Glance {
+    let mut waiting: Vec<&Agent> = agents.iter().filter(|a| a.state == "waiting").collect();
+    waiting.sort_by_key(|a| std::cmp::Reverse(a.since));
+    Glance {
+        since: waiting.first().map(|a| a.since),
+        more: waiting.len().saturating_sub(GLANCE_NAMES),
+        waiting: waiting.iter().take(GLANCE_NAMES).map(|a| a.name.clone()).collect(),
+        working: agents.iter().filter(|a| a.state == "working").count(),
+        devices,
+        unnamed,
+        looking,
+    }
+}
+
+/// Blocking: it reads the process list and the neighbour table when the last look is old.
+pub fn glance(app: &AppHandle) -> Glance {
+    let mut slot = COUNTED.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none_or(|(at, ..)| at.elapsed() >= DEVICES_EVERY) {
+        if let Ok(all) = devices(app) {
+            *slot = Some((Instant::now(), all.len(), all.iter().filter(|d| !d.named).count()));
+        }
+    }
+    let (devices, unnamed) = slot.map_or((0, 0), |(_, all, unnamed)| (all, unnamed));
+    drop(slot);
+    recent(|a| glance_of(a, devices, unnamed, LOOKING.load(Ordering::Relaxed)))
 }
 
 /// Brings up the Claude app, where the waiting sessions are.
@@ -384,6 +450,7 @@ fn find(app: &AppHandle, is_home: bool) -> Result<Found, String> {
     // An answer is kept under the device's hardware address: its network address can move.
     let after = rows();
     with_known(app, |_, heard| heard.extend(after.iter().filter_map(|r| answers.get(&r.ip).map(|h| (r.mac, h.clone())))))?;
+    count_again();
     let new = after.iter().map(|r| r.mac).collect::<HashSet<_>>().difference(&before).count();
     Ok(Found { ask: false, new, cut_short: cut_short.into_inner() })
 }
@@ -622,6 +689,15 @@ mod tests {
             assert_eq!((d[1].name.as_str(), d[1].named), ("Unknown device", false), "{name}");
         }
         assert!(list("PC", None, &[n(7, 2, true)], &|_| Some("tv-2020".into()))[1].named);
+    }
+
+    #[test]
+    fn the_glance_names_the_newest_waits_and_says_nothing_more() {
+        let agent = |name: &str, state, since| Agent { name: name.into(), project: "p".into(), state, said: "secret".into(), since };
+        let g = glance_of(&[agent("a", "waiting", 1), agent("w", "working", 9), agent("b", "waiting", 5), agent("c", "waiting", 2), agent("d", "waiting", 3), agent("e", "waiting", 4), agent("i", "idle", 99)], 6, 2, false);
+        assert_eq!((g.waiting.clone(), g.more, g.since, g.working), (["b", "e", "d", "c"].map(String::from).to_vec(), 1, Some(5), 1));
+        assert!(!serde_json::to_string(&g).unwrap().contains("secret"));
+        assert_eq!(glance_of(&[], 0, 0, false), Glance::default());
     }
 
     #[test]

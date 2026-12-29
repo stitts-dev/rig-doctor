@@ -64,6 +64,8 @@ test("faces", () => {
   assert.deepEqual(look("clip"), ["record", "Save clip", false, false]);
   assert.deepEqual(look("clip", { clip: { on: false } }), ["film", "Clips off", false, true]);
   assert.deepEqual(look("clip", state, { clipped: 1 }), ["check", "Saved", true, false]);
+  assert.deepEqual(look("globe"), ["globe", "World", false, false]);
+  assert.deepEqual(look("globe", { globe: { on: true, home: true } }), ["house", "Home", false, false]);
   assert.deepEqual(look("globe", { globe: { on: false } }), ["globe", "Globe off", false, true]);
 });
 
@@ -91,6 +93,10 @@ test("actions", () => {
   assert.equal(action("panel", 600), "/panel/auto");
   assert.equal(action("route", 600), "/open");
   assert.equal(action("clip", 600), "/clip/stop");
+  assert.equal(action("claude", 0), "/claude");
+  assert.equal(action("claude", 600), "/panel/home");
+  assert.equal(action("globe", 0), "/globe");
+  assert.equal(action("globe", 600), "/globe/off");
   assert.equal(action("mic", 5000), "/mic", "a key with no hold does its press");
   assert.equal(action("split", 0), "/arrange/split");
   assert.equal(action("other", 0), null);

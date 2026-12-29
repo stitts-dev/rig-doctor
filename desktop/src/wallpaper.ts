@@ -57,6 +57,7 @@ const world = mountWorld({
   },
   onSlow: traceRoute,
   onRoute: draw,
+  onView: (home) => void api.call("wallpaper_view", { home }).catch(() => {}),
 });
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -143,6 +144,9 @@ async function routeDone(t: NonNullable<typeof tracing>): Promise<void> {
 async function start(): Promise<void> {
   // First, so the mouse lines up with the picture before anyone can click it.
   await api.call("wallpaper_fit", { dpr: window.devicePixelRatio }).catch(() => {});
+  // The deck's Globe key.
+  api.on<boolean>("wallpaper-view", (home) => world.goHome(home));
+  await api.call("wallpaper_view", { home: false }).catch(() => {});
   api.on<boolean>("wallpaper-active", (p) => world.setActive(p));
   // The app's own traces arrive here too: only the one this page asked for is kept.
   api.on<HopEvent>("trace:hop", (p) => void (tracing?.id === p.id && tracing.hops.set(p.hop, p)));

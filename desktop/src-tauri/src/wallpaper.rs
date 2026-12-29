@@ -28,6 +28,8 @@ const USED: [&str; 3] = ["config.json", "geo-cache.json", "geoip"];
 /// The page hears this, with `true` when the desktop is showing and `false` when it is covered.
 #[cfg_attr(not(windows), allow(dead_code))]
 const EVENT: &str = "wallpaper-active";
+/// The page hears this from the deck's Globe key, with `true` for Home and `false` for World.
+const VIEW: &str = "wallpaper-view";
 
 #[derive(Default)]
 pub struct Wallpaper {
@@ -37,6 +39,8 @@ pub struct Wallpaper {
     active: AtomicBool,
     /// The page is being sent the mouse.
     interactive: AtomicBool,
+    /// The page is on Home, not World.
+    home: AtomicBool,
     /// How many windows Explorer has taken so far.
     lost: AtomicU32,
 }
@@ -148,6 +152,32 @@ pub fn or_window(app: &AppHandle, quietly: bool) {
             };
         }
     });
+}
+
+/// The page says which of its views is up.
+#[tauri::command]
+pub fn wallpaper_view(app: AppHandle, window: tauri::WebviewWindow, home: bool) {
+    use tauri::Manager;
+    let w = app.state::<Arc<Wallpaper>>();
+    // A window Explorer took may still have a word to say. Only the one in use counts.
+    if window.label() == w.label() {
+        w.home.store(home, Ordering::Relaxed);
+    }
+}
+
+pub fn at_home(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.state::<Arc<Wallpaper>>().home.load(Ordering::Relaxed)
+}
+
+/// World to Home and back, or the wallpaper itself when it is off.
+pub fn flip(app: &AppHandle) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+    if !on(app) {
+        return set(app, true).map(drop);
+    }
+    let w = app.state::<Arc<Wallpaper>>();
+    app.emit_to(w.label(), VIEW, !w.home.load(Ordering::Relaxed)).map_err(|e| e.to_string())
 }
 
 /// Asked by the page when it loads, since it may have missed the event.
@@ -542,6 +572,7 @@ fn keep(app: &AppHandle, state: &Wallpaper, game: &mut Option<(bool, std::time::
         state.showing.store(false, Ordering::Relaxed);
         state.active.store(false, Ordering::Relaxed);
         state.interactive.store(false, Ordering::Relaxed);
+        state.home.store(false, Ordering::Relaxed);
     };
     if !flag(app).exists() {
         if let Some(w) = window {

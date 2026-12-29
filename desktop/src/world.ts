@@ -11,6 +11,7 @@ import { HomeView, type Agent, type Device } from "./home-view";
 import { Space, SPACE_LAYERS, type Launch, type SpaceLayer } from "./space";
 import { LANDMARKS } from "./landmarks";
 import { followPerf } from "./perf";
+import { PREFS, readPrefs, type Prefs, type Switch } from "./prefs";
 import type { RouteGlobe } from "./globe";
 import type { Passport } from "./passport";
 import type { SatFact } from "./sat-info";
@@ -35,11 +36,8 @@ const HISTORY_MS = 10 * 60_000;
 const ORBITS_MS = 6 * 3600_000;
 /** The menu lights up while the pointer is this close to its corner, in px. */
 const MENU_NEAR = 420;
-// ".2": the cables now start off, so settings kept from before start over.
-const PREFS = "wallpaper.prefs.2";
 
 /** The menu's switches, in order. "route" is drawn by the globe itself, "models" is how the satellites are drawn, orbits, moon and launches are space.ts's, and the last three belong to the home view; the rest are globe-extras layers. */
-export type Switch = Layer | SpaceLayer | "route" | "models" | "agents" | "devices" | "said";
 const isLayer = (s: Switch): s is Layer => (LAYERS as readonly string[]).includes(s);
 const isSpace = (s: Switch): s is SpaceLayer => (SPACE_LAYERS as readonly string[]).includes(s);
 /** How often the launch schedule is asked for. The backend keeps it an hour. */
@@ -69,20 +67,6 @@ const GROUPS: [string, Switch[]][] = [
   ["Home", ["agents", "devices", "said"]],
 ];
 const SWITCHES: Switch[] = GROUPS.flatMap(([, list]) => list);
-
-type Prefs = Record<Switch | "spin", boolean>;
-
-/** What the menu last set: each layer, and whether the wallpaper's globe turns. Kept between launches. */
-function readPrefs(): Prefs {
-  const prefs: Prefs = { towers: true, route: true, history: true, beacons: true, cables: false, daylight: true, satellites: true, models: true, orbits: true, moon: true, launches: true, regions: true, agents: true, devices: true, said: true, spin: true };
-  try {
-    const saved = JSON.parse(localStorage.getItem(PREFS) ?? "{}") as Record<string, unknown>;
-    for (const k of Object.keys(prefs) as (keyof Prefs)[]) if (typeof saved[k] === "boolean") prefs[k] = saved[k] as boolean;
-  } catch {
-    // Unreadable settings: everything stays on.
-  }
-  return prefs;
-}
 
 export interface Home {
   lat: number;
@@ -121,6 +105,8 @@ export interface WorldOptions {
   onSlow?: () => void;
   /** The traced route was turned on or off. */
   onRoute?: () => void;
+  /** Home opened or closed. */
+  onView?: (home: boolean) => void;
 }
 
 export interface World {
@@ -132,6 +118,8 @@ export interface World {
   setActive: (on: boolean) => void;
   isActive: () => boolean;
   setHome: (at: Home) => void;
+  /** Goes to Home or World. */
+  goHome: (on: boolean) => void;
   /** Hides the layers while another view has the globe. */
   setAside: (on: boolean) => void;
   /** Writes the menu again, after something it shows changed elsewhere. */
@@ -316,6 +304,7 @@ export function mountWorld(o: WorldOptions): World {
   function enterHome(): void {
     if (inside) return;
     inside = true;
+    o.onView?.(true);
     o.homeEl.inert = false;
     openPanel(false);
     drawHome();
@@ -333,6 +322,7 @@ export function mountWorld(o: WorldOptions): World {
   function leaveHome(): void {
     if (!inside) return;
     inside = false;
+    o.onView?.(false);
     if (o.homeEl.contains(document.activeElement)) toHome.focus();
     o.homeEl.inert = true;
     openPanel(false);
@@ -507,6 +497,7 @@ export function mountWorld(o: WorldOptions): World {
       home = at;
       if (active) void Promise.all([refresh(), refreshSlow()]);
     },
+    goHome: (on) => (on ? enterHome() : leaveHome()),
     setAside(on) {
       if (on === aside) return;
       aside = on;
