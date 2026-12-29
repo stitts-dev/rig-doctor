@@ -253,13 +253,13 @@ impl App {
 
 /// Claude's desktop app is a packaged app, so it is opened by its package's id.
 #[cfg(windows)]
-fn open_claude() -> Result<Value, String> {
+pub(crate) fn open_claude() -> Result<Value, String> {
     std::process::Command::new("explorer.exe").arg(r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude").spawn().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[cfg(not(windows))]
-fn open_claude() -> Result<Value, String> {
+pub(crate) fn open_claude() -> Result<Value, String> {
     Err("Only on Windows.".into())
 }
 

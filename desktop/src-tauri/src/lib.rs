@@ -15,6 +15,7 @@ pub mod arrange;
 pub mod billing;
 pub mod deaths;
 pub mod deck;
+pub mod devices;
 pub mod desk;
 pub mod gain;
 pub mod game_ranges;
@@ -33,6 +34,7 @@ pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod scan;
 pub mod update;
 pub mod wallpaper;
 
@@ -913,7 +915,13 @@ pub fn run() {
             wallpaper::wallpaper_satcat,
             wallpaper::wallpaper_launches,
             home::home_agents,
-            home::home_devices
+            home::home_devices,
+            home::home_name,
+            home::home_name_box,
+            home::home_naming,
+            home::home_naming_close,
+            home::home_open_claude,
+            home::home_scan
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
