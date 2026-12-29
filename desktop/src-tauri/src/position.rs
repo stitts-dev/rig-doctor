@@ -1,6 +1,7 @@
 //! Where the player has been in this Tarkov raid. The game writes the place and the way the player
 //! faces into the name of each screenshot its own key takes, so the names in its screenshot folder
-//! are all this reads: never a picture, and never the game. Without a screenshot there is no place.
+//! are all this reads, and never the game. Without a screenshot there is no place. What the pictures
+//! themselves are read for is in extracts.rs.
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,32 +38,32 @@ pub fn wait(folder: &Path, seen: Option<SystemTime>, most: Duration) {
 /// How often the folder is looked at while a raid is on. It is one question about one folder.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
-/// Where the player has been in the raid that began then, oldest first.
-pub fn trail(folder: &Path, since: &str) -> Vec<Here> {
+/// The screenshots taken in the raid that began then, oldest first, each with where the player was.
+pub fn shots(folder: &Path, since: &str) -> Vec<(PathBuf, Here)> {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let shots = files.filter_map(|f| {
         let taken = f.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
         Some((f.file_name().into_string().ok()?, taken.as_secs() as i64))
     });
-    since_then(shots.collect(), since)
+    since_then(shots.collect(), since).into_iter().map(|(name, here)| (folder.join(name), here)).collect()
 }
 
 /// The same from file names and when each file was written. `since` is in this PC's own time.
-fn since_then(shots: Vec<(String, i64)>, since: &str) -> Vec<Here> {
+fn since_then(shots: Vec<(String, i64)>, since: &str) -> Vec<(String, Here)> {
     let Some(since) = seconds(since) else { return Vec::new() };
-    let mut all: Vec<(i64, Here)> = shots
-        .iter()
+    let mut all: Vec<(i64, (String, Here))> = shots
+        .into_iter()
         .filter_map(|(name, written)| {
-            let (at, here) = named(name)?;
+            let (at, here) = named(&name)?;
             // The name has this PC's own time, but only to about a minute. The file has the second,
             // in UTC. Between them they give the time zone, and so the second in this PC's time.
             let zone = ((seconds(at.as_str())? - written) as f64 / QUARTER).round() * QUARTER;
-            Some((written + zone as i64, here))
+            Some((written + zone as i64, (name, here)))
         })
         .filter(|(at, _)| *at >= since)
         .collect();
     all.sort_by_key(|(at, _)| *at);
-    all.into_iter().map(|(_, here)| here).collect()
+    all.into_iter().map(|(_, shot)| shot).collect()
 }
 
 /// Time zones are whole quarters of an hour apart.
@@ -159,7 +160,7 @@ mod tests {
             shot(41, 9, -40),
             ("desktop.ini".into(), TAKEN),
         ];
-        let xs = |since: &str| since_then(shots.clone(), &since.replace(' ', "T")).iter().map(|h| h.x).collect::<Vec<_>>();
+        let xs = |since: &str| since_then(shots.clone(), &since.replace(' ', "T")).iter().map(|(_, h)| h.x).collect::<Vec<_>>();
         assert_eq!(xs("2026-10-02 10:41:00.000"), [1.0, 2.0, 2.0, 3.0], "the one at 10:40:50 was before it");
         assert_eq!(xs("2026-10-02 10:42:00.000"), [2.0, 2.0, 3.0]);
         assert_eq!(xs("2026-10-02 11:00:00.000"), [0.0; 0]);

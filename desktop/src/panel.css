@@ -124,6 +124,9 @@ b { font-weight: 700; }
 .list li b { min-width: 62px; font-size: 40px; }
 
 .list > [hidden], #advice[hidden] { display: none; }
+/* Beside the page's title, clear of the advice's right column. */
+#questsUnknown { position: absolute; top: 0; right: 0; font-size: 15px; line-height: 24px; color: #a8a8a8; white-space: nowrap; }
+#page-quests:has(#advice:not([hidden])) #questsUnknown { right: 248px; }
 /* The next raid on the left, what to take, keep and do after it on the right. */
 #advice { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 226px; gap: 22px; }
 #adviceNow, #adviceSide { min-width: 0; overflow: hidden; }

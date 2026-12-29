@@ -50,7 +50,7 @@ test("faces", () => {
   assert.deepEqual(look("hw", { hw: { hot: true } }), ["chip", "GPU hot", true, false]);
   assert.deepEqual(look("hw", { hw: { hot: true, low: true } }), ["chip", "Memory low", true, false]);
   assert.deepEqual(look("hw", { hw: { low: true, crashed: true } }), ["chip", "Crashed", true, false]);
-  assert.deepEqual(look("panel", { panel: { page: "net", held: true } }), ["pin", "Held", false, false]);
+  assert.deepEqual(look("panel", { panel: { page: "net", held: true } }), ["cycle", "Next page", false, false]);
   assert.deepEqual(look("power"), ["bolt", "Power", false, false]);
   const visual = (v, page = "map") => look("power", { panel: { page }, visual: v });
   assert.deepEqual(visual({ busy: true, ready: false }), ["chart", "Drawing", false, false]);
@@ -60,13 +60,15 @@ test("faces", () => {
   assert.equal(look("route", { route: { best: "direct", enough: true, tie: true } })[1], "Route tie");
   assert.equal(look("route", { route: { best: "direct", enough: false, tie: false } })[1], "–");
   assert.equal(look("route", state, { check: { path: "relay", ms: 31 } })[1], "31 ms");
-  assert.deepEqual(look("overlay"), ["gauge", "Overlay", false, true]);
-  assert.deepEqual(look("overlay", { overlay: { on: true } }), ["gauge", "Overlay on", false, false]);
-  assert.deepEqual(look("work", { desktop: { name: "Code", code: true } }), ["code", "Code", false, false]);
+  assert.deepEqual(look("overlay"), ["gauge", "Show stats", false, true]);
+  assert.deepEqual(look("overlay", { overlay: { on: true } }), ["gauge", "Hide stats", false, false]);
+  assert.deepEqual(look("work", { desktop: { name: "Code", code: true } }), ["desktops", "Leave code", false, false]);
+  assert.deepEqual(look("work"), ["code", "Code", false, false]);
   assert.deepEqual(look("clip"), ["record", "Save clip", false, false]);
-  assert.deepEqual(look("clip", { clip: { on: false } }), ["film", "Clips off", false, true]);
+  assert.deepEqual(look("clip", { clip: { on: false } }), ["film", "Start clips", false, true]);
   assert.deepEqual(look("clip", state, { clipped: 1 }), ["check", "Saved", true, false]);
-  assert.deepEqual(look("globe", { globe: { on: false } }), ["globe", "Globe off", false, true]);
+  assert.deepEqual(look("globe", { globe: { on: false } }), ["globe", "Show globe", false, true]);
+  assert.equal(look("globe")[1], "Hide globe");
 });
 
 test("match", () => {
@@ -98,8 +100,8 @@ test("only a key with a hold waits to be let go", () => {
   for (const kind of ["hw", "back", "overlay", "split"]) assert.ok(instant(kind, state), kind);
   for (const kind of ["power", "panel", "route", "clip"]) assert.ok(!instant(kind, state), kind);
   const raid = { ...state, tarkov: { raid: {}, picked: true } };
-  for (const kind of ["match", "route", "main", "grid"]) assert.ok(instant(kind, raid), kind);
-  for (const kind of ["work", "split", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);
+  for (const kind of ["match", "route", "main", "grid", "split"]) assert.ok(instant(kind, raid), kind);
+  for (const kind of ["work", "globe", "undo"]) assert.ok(!instant(kind, raid), kind);
 });
 
 test("the key of the page on the mini screen is marked", () => {
@@ -129,8 +131,8 @@ test("the coach's keys, while League is in front", () => {
   const match = { seconds: 735, kills: 4, deaths: 3, assists: 1, cs: 86 };
   const on = (coach, page = "net") => ({ ...state, match, coach: { front: true, on: true, any: true, fresh: false, ...coach }, panel: { page, held: false, scene: "game" } });
   const four = (s) => ["work", "main", "grid", "globe"].map((k) => face(k, s).text);
-  assert.deepEqual(four(on()), ["View", "Previous", "Next", "Coach on"]);
-  assert.deepEqual(look("globe", on({ on: false, any: false })), ["coach", "Coach off", false, true]);
+  assert.deepEqual(four(on()), ["View", "Previous", "Next", "Stop coach"]);
+  assert.deepEqual(look("globe", on({ on: false, any: false })), ["coach", "Start coach", false, true]);
   assert.ok(face("work", on({ any: false })).off, "nothing to show yet");
   assert.deepEqual(["work", "main", "grid", "globe", "split", "undo"].map((k) => action(k, 0, on())), ["/coach/view", "/coach/previous", "/coach/next", "/coach/toggle", "/chat/new", "/panel/chat"]);
   assert.deepEqual(face("match", on({ fresh: true })), { lines: ["12:15", "4/3/1", "7.0 cs/min"], alert: true });
@@ -192,9 +194,16 @@ test("tarkov", () => {
   assert.equal(action("work", 600, on({})), "/tarkov/map/other");
   assert.equal(action("grid", 900, on({})), "/tarkov/next", "no hold of its own");
   assert.equal(action("split", 0, on({})), "/tarkov/zoom");
-  assert.equal(action("split", 600, on({})), "/tarkov/extracts");
-  assert.deepEqual(look("undo", on({ raid, quests: false })), ["exit", "Extracts", false, false]);
-  assert.deepEqual(look("undo", on({ raid, quests: true })), ["book", "Quests", false, false]);
+  assert.equal(action("split", 600, on({})), "/tarkov/zoom");
+  // On the map: what a press switches to. From another page: what it brings up.
+  const at = (page, tarkov) => ({ ...on({ raid, ...tarkov }), panel: { page, held: true, scene: "raid" } });
+  assert.deepEqual(look("undo", at("map", { quests: false })), ["book", "Quests", false, false]);
+  assert.deepEqual(look("undo", at("map", { quests: true })), ["exit", "Extracts", false, false]);
+  assert.equal(look("undo", at("items", { quests: false }))[1], "Extracts");
+  assert.equal(look("undo", at("items", { quests: true }))[1], "Quests");
+  assert.equal(look("work", at("items", { map: "Customs" }))[1], "Map");
+  assert.deepEqual(look("work", at("map", { map: "Customs" })), ["floors", "Next floor", false, false]);
+  assert.equal(look("work", at("map", { map: "Woods" }))[1], "Map", "it has one floor");
   assert.equal(action("undo", 0, on({ raid, picked: true })), "/tarkov/layer");
   assert.equal(action("undo", 600, on({ raid, picked: true })), "/tarkov/wiki");
   assert.equal(action("match", 0, on({})), "/panel/quests");
