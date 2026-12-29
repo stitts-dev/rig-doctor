@@ -333,6 +333,10 @@ impl Drop for Looking {
 }
 
 fn find(app: &AppHandle) -> Result<Found, String> {
+    // The list comes from Windows' own neighbour table: elsewhere there is nothing to add to.
+    if !cfg!(windows) {
+        return Err("Finding devices works on Windows only for now.".into());
+    }
     scan::allowed(crate::panel::running_game().as_deref(), false)?;
     scan::allowed(None, LOOKING.swap(true, Ordering::AcqRel))?;
     let _looking = Looking;

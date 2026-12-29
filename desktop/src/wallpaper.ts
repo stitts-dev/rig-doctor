@@ -1,13 +1,12 @@
 // The desktop wallpaper (Windows, see src-tauri/src/wallpaper.rs): the globe, this PC, the one route
 // it has really traced, drawn hop by hop, and the live world on top (world.ts): the layers, the home
-// scene and the menu, which the app's window shares.
+// view and the menu, which the app's window shares.
 //
 // It works only while the desktop is showing. The backend says when (`wallpaper-active`); until
 // then, and whenever a window covers the desktop again, nothing here draws, asks or waits on a
 // timer. How many frames a second it draws is in perf.ts.
 import "./frames";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { createBackend } from "./backend";
 import { RouteGlobe, type ArcDatum, type LabelWant, type PointDatum } from "./globe";
 import { haversineKm, isPrivateIp, placeFromRdns, plausibleForRtt } from "./geo";
 import type { DoneEvent, Geo, HopEvent, RdnsEvent } from "./types";
@@ -24,6 +23,8 @@ const TRACE_GIVE_UP_MS = 180_000;
 /** Router names are looked up as the hops come in: the last ones can land just after the trace ends. */
 const NAMES_WAIT_MS = 3000;
 
+// In a plain browser (pnpm dev) this is the replay, so the wallpaper can be looked at without Windows.
+const api = await createBackend();
 const globe = new RouteGlobe(document.getElementById("globe")!, "dots");
 globe.setPaused(true);
 
@@ -43,9 +44,10 @@ const world = mountWorld({
   globe,
   globeEl: document.getElementById("globe")!,
   homeEl: document.getElementById("home")!,
-  badge: document.getElementById("badge") as HTMLButtonElement,
+  nav: document.getElementById("nav")!,
   menu: document.getElementById("menu")!,
-  call: invoke,
+  call: api.call,
+  on: api.on,
   onTraffic: (conns, busiest) => {
     const game = conns.find((c) => /league of legends|riot/i.test(c.process) && !isPrivateIp(c.remote_ip));
     const top = busiest.find((b) => !isPrivateIp(b.g.query));
@@ -77,7 +79,7 @@ function traceRoute(): void {
   routeAt = now;
   tracedTarget = routeTarget;
   tracing = { id: `wallpaper:${routeTarget}`, target: routeTarget, who: routeFor, at: now, hops: new Map() };
-  invoke("trace", { id: tracing.id, target: routeTarget, maxHops: 25 }).catch(() => (tracing = null));
+  api.call("trace", { id: tracing.id, target: routeTarget, maxHops: 25 }).catch(() => (tracing = null));
 }
 
 /**
@@ -140,16 +142,16 @@ async function routeDone(t: NonNullable<typeof tracing>): Promise<void> {
 
 async function start(): Promise<void> {
   // First, so the mouse lines up with the picture before anyone can click it.
-  await invoke("wallpaper_fit", { dpr: window.devicePixelRatio }).catch(() => {});
-  await listen<boolean>("wallpaper-active", (e) => world.setActive(e.payload));
+  await api.call("wallpaper_fit", { dpr: window.devicePixelRatio }).catch(() => {});
+  api.on<boolean>("wallpaper-active", (p) => world.setActive(p));
   // The app's own traces arrive here too: only the one this page asked for is kept.
-  await listen<HopEvent>("trace:hop", (e) => void (tracing?.id === e.payload.id && tracing.hops.set(e.payload.hop, e.payload)));
-  await listen<RdnsEvent>("trace:rdns", (e) => {
-    if (tracing?.id !== e.payload.id) return;
-    for (const h of tracing.hops.values()) if (h.ip === e.payload.ip) h.rdns = e.payload.name;
+  api.on<HopEvent>("trace:hop", (p) => void (tracing?.id === p.id && tracing.hops.set(p.hop, p)));
+  api.on<RdnsEvent>("trace:rdns", (p) => {
+    if (tracing?.id !== p.id) return;
+    for (const h of tracing.hops.values()) if (h.ip === p.ip) h.rdns = p.name;
   });
-  await listen<DoneEvent>("trace:done", (e) => {
-    if (tracing?.id !== e.payload.id) return;
+  api.on<DoneEvent>("trace:done", (p) => {
+    if (tracing?.id !== p.id) return;
     const t = tracing;
     setTimeout(() => {
       if (tracing === t) tracing = null;
@@ -158,7 +160,7 @@ async function start(): Promise<void> {
   });
   await globe.loadLand("/countries.geojson").catch(() => {});
   try {
-    const [g] = await invoke<Geo[]>("geolocate", { ips: ["self"] });
+    const [g] = await api.call<Geo[]>("geolocate", { ips: ["self"] });
     if (g?.lat != null && g.lon != null) {
       home = { lat: g.lat, lng: g.lon, label: [g.city, g.regionName].filter(Boolean).join(", ") || "Home" };
       world.setHome(home);
@@ -168,7 +170,7 @@ async function start(): Promise<void> {
     // Without a location there is still a globe to turn.
   }
   if (world.prefs.spin) globe.toggleSpin();
-  world.setActive(await invoke<boolean>("wallpaper_active").catch(() => false));
+  world.setActive(await api.call<boolean>("wallpaper_active").catch(() => false));
 }
 
 void start();

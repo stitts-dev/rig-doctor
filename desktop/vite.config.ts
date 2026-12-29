@@ -23,7 +23,7 @@ export default defineConfig({
   server: { port: PORT, strictPort: true, host: "127.0.0.1", headers: { "Content-Security-Policy": csp } },
   preview: { headers: { "Content-Security-Policy": csp } },
   envPrefix: ["VITE_", "TAURI_"],
-  // Three pages: the app, the mini-screen panel and the desktop wallpaper (each its own window,
-  // see src-tauri/src/panel.rs and wallpaper.rs).
-  build: { target: "es2022", sourcemap: true, rollupOptions: { input: ["index.html", "panel.html", "wallpaper.html"] } },
+  // Four pages: the app, the mini-screen panel, the desktop wallpaper and the box that names a home
+  // device (each its own window, see src-tauri/src/panel.rs, wallpaper.rs and home.rs).
+  build: { target: "es2022", sourcemap: true, rollupOptions: { input: ["index.html", "panel.html", "wallpaper.html", "naming.html"] } },
 });

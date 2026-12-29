@@ -13,7 +13,7 @@
         <div class="brand" data-tauri-drag-region><span class="word" data-tauri-drag-region>Rig Doctor</span><span class="sep" data-tauri-drag-region></span><span class="sub" data-tauri-drag-region>Route Globe</span></div>
         <div class="live" id="live"><span class="pulse"></span><span id="status" title="What the app is doing right now">Starting</span></div>
         <div class="views">
-          <button class="btn ghost" type="button" id="viewHome" title="Center on this machine">Home</button>
+          <button class="btn ghost" type="button" id="viewHome" title="Center the globe on this PC">This PC</button>
           <button class="btn ghost" type="button" id="viewFit" title="Frame the selected route">Fit</button>
           <button class="btn ghost" type="button" id="viewSpin" aria-pressed="false" title="Slow rotation">Spin</button>
           <button class="btn" type="button" id="viewRace" aria-pressed="false" title="League's own in-game ping, direct against the relay, over your last clean matches">Direct vs relay</button>
@@ -155,8 +155,8 @@
         </section>
       </aside>
     </div>
-    <!-- The wallpaper's badge and menu, in the same corners (src/world.ts). -->
-    <button class="wp-badge" id="badge" type="button" hidden></button>
+    <!-- The World and Home switch, and the menu, in the same corners (src/world.ts). -->
+    <nav class="wp-nav" id="nav" aria-label="View"></nav>
     <div id="menu" class="wp-menu">
       <button class="wp-handle" type="button" data-handle aria-expanded="false" aria-controls="menu-panel">Layers</button>
       <div class="wp-panel" id="menu-panel" data-panel hidden></div>

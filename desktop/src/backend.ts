@@ -5,6 +5,7 @@
 import type { CompareProgress, Config, Conn, DoneEvent, Geo, HopEvent, PeakHop, PeakSample, PeakStatus, PingStats, RdnsEvent, RelayComparison, RouteMeasure, TsPeer } from "./types";
 import type { AutoResult, RelayStatus, RelaySummary } from "./relay";
 import type { BillingInvoice, BillingState, BillingStatus } from "./billing";
+import type { Device } from "./home-view";
 import type { Bests, Passport, Stamps } from "./passport";
 import type { GainMap, GainRow } from "./gainmap";
 import type { JudgedRecord, LiveMatch, MatchPing, MatchRace, MatchSeries, NetSample } from "./proof";
@@ -31,6 +32,18 @@ async function tauriBackend(): Promise<Backend> {
     },
   };
 }
+
+// ---------- replay home ----------
+
+const device = (id: number, name: string, d: Partial<Device> = {}): Device => ({ id, name, self: false, router: false, named: true, kind: null, hint: null, speaks: null, ends: null, ...d });
+const homeDevices: Device[] = [
+  device(0, "SAMPLE-PC", { self: true }),
+  device(1, "Router", { router: true }),
+  device(2, "Unknown device", { named: false, hint: "camera", ends: 42 }),
+  device(3, "sample-phone"),
+  device(4, "Unknown device", { named: false, ends: 57 }),
+];
+let homeNaming = 0;
 
 // ---------- replay session ----------
 // Synthetic: a home near Columbus, OH on a made-up cable ISP (AS64500, documentation ASN).
@@ -469,7 +482,34 @@ function mockBackend(): Backend {
         case "home_agents":
           return [{ name: "fix-tests", project: "example", state: "working", said: "" }, { name: "docs", project: "example", state: "waiting", said: args.said ? "Ready for a look." : "" }] as T;
         case "home_devices":
-          return [{ name: "This PC", self: true, router: false, named: true }, { name: "Router", self: false, router: true, named: true }, { name: "Phone", self: false, router: false, named: true }] as T;
+          return structuredClone(homeDevices) as T;
+        case "home_name": {
+          const d = homeDevices.find((x) => x.id === args.id);
+          if (!d) throw new Error("That device isn't on the list any more.");
+          Object.assign(d, { name: args.name, kind: args.kind, named: true, ends: null });
+          emit("home-changed", null);
+          return undefined as T;
+        }
+        case "home_name_box":
+          homeNaming = args.id as number;
+          window.open("/naming.html", "naming", "width=380,height=214");
+          return undefined as T;
+        case "home_naming": {
+          const d = homeDevices.find((x) => x.id === homeNaming) ?? homeDevices[2];
+          return { id: d.id, name: d.kind ? d.name : "", kind: d.kind } as T;
+        }
+        case "home_naming_close":
+        case "home_open_claude":
+        case "wallpaper_fit":
+        case "wallpaper_open_app":
+          return undefined as T;
+        case "wallpaper_active":
+          return true as T;
+        case "home_scan":
+          await new Promise((r) => setTimeout(r, 1200));
+          if (homeDevices.some((d) => d.id === 5)) return { new: 0, cut_short: false } as T;
+          homeDevices.push(device(5, "Unknown device", { named: false, hint: "light", speaks: "Matter", ends: 61 }));
+          return { new: 1, cut_short: false } as T;
         case "ping_stats": {
           const avg = PING[args.host as string] ?? null;
           return { host: args.host, sent: 10, received: avg == null ? 0 : 10, min: avg, avg, max: avg, p95: avg, jitter: avg == null ? null : 2.1 } as PingStats as T;
