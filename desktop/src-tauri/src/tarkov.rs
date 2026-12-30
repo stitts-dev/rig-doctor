@@ -9,6 +9,7 @@
 use crate::panel::{Page, Panel};
 use crate::advisor;
 use crate::extracts::{ways, Listed, Output, Way};
+use crate::placed::{Markers, Placed};
 use crate::position::{self, Here};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +29,8 @@ const WIKI: &str = "https://escapefromtarkov.fandom.com/wiki/";
 /// How often the logs are read while the game runs, and how often it is looked for while it doesn't.
 const EVERY: Duration = Duration::from_secs(2);
 const IDLE_EVERY: Duration = Duration::from_secs(5);
+/// How long to spend on old logs each time, the first time they are gone through for markers.
+const MARKERS_MOST: Duration = Duration::from_millis(300);
 /// How old the kept quest data may be before it is fetched again.
 const DATA_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 /// No file the site has is near this big.
@@ -169,7 +172,7 @@ fn after<'a>(line: &'a str, key: &str, end: &[char]) -> Option<&'a str> {
 }
 
 /// The log's own time, "2026-12-26 14:43:41.362", or None for a line that continues another.
-fn stamp(line: &str) -> Option<&str> {
+pub(crate) fn stamp(line: &str) -> Option<&str> {
     let t = line.split('|').next()?;
     (t.len() == 23 && t.as_bytes()[4] == b'-' && t.as_bytes()[10] == b' ').then_some(t)
 }
@@ -316,7 +319,7 @@ pub struct Last {
 const TRANSIT_S: i64 = 60;
 
 /// Seconds from one log time to a later one, if less than a day apart.
-fn seconds(from: &str, to: &str) -> i64 {
+pub(crate) fn seconds(from: &str, to: &str) -> i64 {
     let day = |t: &str| t.get(11..19).map_or(0, |t| t.split(':').filter_map(|n| n.parse::<i64>().ok()).fold(0, |a, n| a * 60 + n));
     (day(to) - day(from)).rem_euclid(24 * 3600)
 }
@@ -351,8 +354,8 @@ pub fn played_in(logs: &Path) -> Vec<Played> {
     Reader::default().read(logs).played.clone()
 }
 
-/// One quest message, for one character.
-type Change = (String, Quest);
+/// One quest message, for one character, and when it came.
+type Change = (String, Quest, String);
 
 #[derive(Clone, Debug, Default)]
 struct Log {
@@ -369,6 +372,8 @@ struct Log {
     joined: Option<Raid>,
     last: Option<Last>,
     quests: HashMap<String, Vec<Change>>,
+    /// Each character picked, and when.
+    modes: Vec<(String, String)>,
     /// A server is found and the raid isn't joined yet.
     found: bool,
     queue: Option<f64>,
@@ -405,7 +410,10 @@ impl Log {
 
     fn take(&mut self, at: &str, event: Event) {
         match event {
-            Event::Mode(m) => (self.mode, self.pmc) = (m, None),
+            Event::Mode(m) => {
+                self.modes.push((at.into(), m.clone()));
+                (self.mode, self.pmc) = (m, None);
+            }
             Event::Profile(p) => {
                 self.pmc.get_or_insert(p);
                 self.found = false;
@@ -453,8 +461,14 @@ impl Log {
             Event::Queued(s) => self.queue = Some(s),
             Event::Sold(s) => self.sold.push((at.into(), self.mode.clone(), s)),
             Event::Insurance(r) => self.insurance.push((at.into(), self.mode.clone(), r)),
-            Event::Quest(id, change) => self.quests.entry(self.mode.clone()).or_default().push((id, change)),
+            Event::Quest(id, change) => self.quests.entry(self.mode.clone()).or_default().push((id, change, at.into())),
         }
+    }
+
+    /// The markers put down while a character was being played.
+    fn placed(&self, mode: &str, all: &[Placed]) -> Vec<Placed> {
+        let on = |p: &&Placed| self.modes.iter().rev().find(|(at, _)| *at <= p.at).is_some_and(|(_, m)| m == mode);
+        all.iter().filter(on).cloned().collect()
     }
 
     fn run(&mut self, folder: &Path) {
@@ -499,6 +513,8 @@ struct Book {
     words: HashMap<String, String>,
     items: HashMap<String, String>,
     exits: HashMap<String, Vec<Exit>>,
+    /// Everything some goal has the player mark a place with.
+    markers: HashSet<String>,
 }
 
 /// A way out of a raid.
@@ -559,7 +575,9 @@ impl Book {
         let Value::Object(tasks) = v["data"]["tasks"].take() else { return None };
         let mut items = words(items_en)?;
         items.retain(|k, _| k.ends_with(" Name"));
-        Some(Book { tasks: tasks.into_iter().collect(), words: words(tasks_en)?, items, exits: serde_json::from_str(exits).ok()? })
+        let goals = || tasks.values().flat_map(|t| t["objectives"].as_array().into_iter().flatten());
+        let markers = goals().filter_map(|o| o["markerItem"].as_str()).map(String::from).collect();
+        Some(Book { markers, tasks: tasks.into_iter().collect(), words: words(tasks_en)?, items, exits: serde_json::from_str(exits).ok()? })
     }
 
     fn say(&self, key: &Value) -> String {
@@ -592,6 +610,11 @@ impl Book {
         names.join(" / ") + more
     }
 
+    /// Whether a goal is done by putting a marker down. Some that ask to leave a thing mean one too.
+    fn marks(&self, goal: &Value) -> bool {
+        goal["type"] == "mark" || (goal["type"] == "plantItem" && ids(&goal["items"]).any(|i| self.markers.contains(i)))
+    }
+
     /// How many quests come after this one, however far down the line.
     fn leads_to(&self, id: &str) -> usize {
         let mut seen = HashSet::from([id]);
@@ -610,7 +633,7 @@ impl Book {
     /// The quests still active after these messages, oldest first.
     fn active(&self, changes: &[Change]) -> Vec<&Value> {
         let mut now: BTreeMap<&str, (usize, Quest)> = BTreeMap::new();
-        for (i, (id, change)) in changes.iter().enumerate() {
+        for (i, (id, change, _)) in changes.iter().enumerate() {
             let known = self.tasks.get(id);
             let again = *change == Quest::Started && now.get(id.as_str()).is_some_and(|(_, was)| *was == Quest::Finished);
             if again && known.is_some_and(|t| t["restartable"] != true) {
@@ -637,7 +660,7 @@ impl Book {
 pub struct Goal {
     pub quest: String,
     pub text: String,
-    /// How many times, in all. The logs don't say how many are done.
+    /// How many times, in all. The logs don't say how many of them are done.
     pub count: u64,
     /// The maps it can be done on. Empty means any.
     pub maps: Vec<String>,
@@ -694,6 +717,8 @@ pub struct Needs {
     pub quests: Vec<Active>,
     /// What there is to do in a raid. Handing things over happens outside one, so it isn't here.
     pub goals: Vec<Goal>,
+    /// Those the logs show are done.
+    pub done: Vec<Goal>,
     pub items: Vec<Item>,
     /// The raids that would move these quests the most, the next one first.
     pub plan: Vec<advisor::Step>,
@@ -705,7 +730,42 @@ fn capital(s: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
-fn needs(book: &Book, changes: &[Change]) -> Needs {
+/// The ids of the goals these markers have done. Only a marker is ever logged as it goes down, so
+/// the goals that ask for one are the only ones it can be known of. A quest started again needs
+/// its markers again, and one that two goals could have wanted counts for neither, as the log
+/// doesn't say which the player picked.
+fn done(book: &Book, changes: &[Change], placed: &[Placed]) -> HashSet<String> {
+    // Each goal's quest, and when it was marked.
+    let mut done: HashMap<&str, (&str, &str)> = HashMap::new();
+    let forget = |done: &mut HashMap<&str, (&str, &str)>, changes: &[Change]| {
+        done.retain(|_, (quest, at)| !changes.iter().any(|(id, change, when)| id == quest && *change == Quest::Started && when.as_str() > *at));
+    };
+    for p in placed {
+        let before = &changes[..changes.partition_point(|(.., at)| *at <= p.at)];
+        forget(&mut done, before);
+        let mut wanted = Vec::new();
+        for task in book.active(before) {
+            for o in task["objectives"].as_array().into_iter().flatten().filter(|o| book.marks(o)) {
+                let here = o["zones"].as_array().into_iter().flatten().any(|z| p.zones.iter().any(|m| z["id"] == **m));
+                if let (true, Some(quest), Some(goal)) = (here, task["id"].as_str(), o["id"].as_str().filter(|g| !done.contains_key(g))) {
+                    wanted.push((quest, goal, o));
+                }
+            }
+        }
+        if let [(quest, goal, o)] = wanted[..] {
+            // What is to be done in one raid is undone by leaving it.
+            if o["count"].as_u64().unwrap_or(1) == 1 && !book.say(&o["description"]).to_lowercase().contains("one raid") {
+                done.insert(goal, (quest, &p.at));
+            }
+        }
+    }
+    forget(&mut done, changes);
+    done.into_keys().map(String::from).collect()
+}
+
+/// What the active quests ask for. `done` are the goals known to be done, and `map` is the raid's
+/// while one is on: what is worth most on it then comes first.
+fn needs(book: &Book, changes: &[Change], done: &HashSet<String>, map: Option<&str>) -> Needs {
     let active = book.active(changes);
     let mut out = Needs { exits: book.exits.clone(), ..Needs::default() };
     let mut quests = Vec::new();
@@ -725,6 +785,17 @@ fn needs(book: &Book, changes: &[Change]) -> Needs {
         for o in &goals {
             let kind = o["type"].as_str().unwrap_or_default();
             let text = book.say(&o["description"]);
+            let mut maps: Vec<String> = Vec::new();
+            for name in ids(&o["maps"]).filter_map(map_named) {
+                if !maps.iter().any(|m| m == name) {
+                    maps.push(name.into());
+                }
+            }
+            let goal = Goal { quest: quest.clone(), text: text.clone(), count: o["count"].as_u64().unwrap_or(1), maps: maps.clone(), spots: spots(o) };
+            if o["id"].as_str().is_some_and(|id| done.contains(id)) {
+                out.done.push(goal);
+                continue;
+            }
             let all: Vec<&str> = if kind == "mark" { o["markerItem"].as_str().into_iter().collect() } else { ids(&o["items"]).collect() };
             let wanted = matches!(kind, "giveItem" | "plantItem" | "mark") || (kind == "findItem" && !handed.contains(&&o["items"]));
             if wanted && !all.is_empty() {
@@ -738,31 +809,32 @@ fn needs(book: &Book, changes: &[Change]) -> Needs {
             if matches!(kind, "giveItem" | "giveQuestItem" | "findItem" | "sellItem" | "traderLevel" | "traderStanding" | "skill" | "experience" | "taskStatus" | "globalVariable" | "dialogue") {
                 continue;
             }
-            let mut maps: Vec<String> = Vec::new();
-            for name in ids(&o["maps"]).filter_map(map_named) {
-                if !maps.iter().any(|m| m == name) {
-                    maps.push(name.into());
-                }
-            }
             // One key of each list opens it. What is planted or marked with is brought too.
             let keys = o["requiredKeys"].as_array().into_iter().flatten().filter_map(|any| ids(any).next());
             let left = all.iter().copied().take(usize::from(matches!(kind, "plantItem" | "mark")));
             work.tasks.push(advisor::Task {
-                text: text.clone(),
-                count: o["count"].as_u64().unwrap_or(1),
+                text,
+                count: goal.count,
                 kind: match kind {
                     "shoot" => advisor::Kind::Kill,
                     "extract" => advisor::Kind::Extract,
                     _ => advisor::Kind::Other,
                 },
-                maps: maps.clone(),
+                maps,
                 bring: keys.chain(left).map(|id| book.name(id).to_string()).collect(),
             });
-            out.goals.push(Goal { quest: quest.clone(), text, count: o["count"].as_u64().unwrap_or(1), maps, spots: spots(o) });
+            out.goals.push(goal);
         }
         quests.push(work);
     }
     out.plan = advisor::plan(&quests);
+    if let Some(map) = map {
+        // The goals of the map, then those for any, then the rest. Even ones stay as they were.
+        let place = |g: &Goal| if g.maps.iter().any(|m| m == map) { 0 } else if g.maps.is_empty() { 1 } else { 2 };
+        let mut goals: Vec<(Goal, f64)> = out.goals.into_iter().zip(advisor::values(&quests, map)).collect();
+        goals.sort_by(|(a, x), (b, y)| place(a).cmp(&place(b)).then(y.total_cmp(x)));
+        out.goals = goals.into_iter().map(|(g, _)| g).collect();
+    }
     out
 }
 
@@ -1337,6 +1409,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
     let mut raiding = false;
     let shots = position::folder();
     let mut output = Output::default();
+    let mut markers = Markers::load(dir.join("markers.json"));
     // When the raid that is on began.
     let mut began: Option<String> = None;
     let mut first = true;
@@ -1358,9 +1431,11 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
         };
         let log = reader.read(&logs);
         let mode = mode_path(&log.mode);
-        if let Some(run) = runs(&logs).pop() {
-            output.follow(&run);
+        let all = runs(&logs);
+        if let Some(run) = all.last() {
+            output.follow(run);
         }
+        markers.follow(&all, MARKERS_MOST);
         let since = log.raid.as_ref().and_then(|r| r.since.clone());
         // The two lines are written in the same moment, in either order.
         let granted = output.granted.as_ref().filter(|(at, _)| since.as_ref().is_some_and(|s| at >= s || seconds(at, s) < 10)).map_or(&[][..], |(_, ids)| ids);
@@ -1381,11 +1456,12 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
                 p.clone_from(&log.played);
             }
         }
+        let placed = log.placed(&log.mode, &markers.all());
         let mut show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
             let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, log.mode == "PvpSeason", granted, list.as_deref()))).unwrap_or_default();
-            if watch.put(Reading { ways, listed: list.is_some(), trail: trail.clone(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
+            if watch.put(Reading { ways, listed: list.is_some(), trail: trail.clone(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes, &done(b, changes, &placed), log.raid.as_ref().map(|r| r.map.as_str()))), found: log.found, news, history: past.clone() }) {
                 // Dead or out: the page held for the raid goes, and the menu pages take turns.
                 held = let_go(panel);
             }
@@ -1623,7 +1699,11 @@ mod tests {
         Book::parse(tasks, en, r#"{"data":{"i1 Name":"Salewa","i1 ShortName":"S","i2 Name":"Water","i3 Name":"Marker"}}"#, "{}").unwrap()
     }
     fn changes(all: &[(&str, Quest)]) -> Vec<Change> {
-        all.iter().map(|(id, q)| (id.to_string(), *q)).collect()
+        all.iter().map(|(id, q)| (id.to_string(), *q, String::new())).collect()
+    }
+    /// With nothing marked and no raid on.
+    fn needs(book: &Book, changes: &[Change]) -> Needs {
+        super::needs(book, changes, &HashSet::new(), None)
     }
     fn active(all: &[(&str, Quest)]) -> Vec<String> {
         let b = a_book();
@@ -1651,6 +1731,98 @@ mod tests {
         let two = needs(&a_book(), &changes(&[("q2", Quest::Started)]));
         assert_eq!((two.goals[0].count, two.goals[0].maps.len()), (10, 0), "ten, anywhere");
         assert_eq!(two.goals[1].maps, ["Ground Zero"], "both versions of a map are one map");
+    }
+
+    const WOODS: &str = "5704e3c2d2720bac5b8b4567";
+    const SHORE: &str = "5704e554d2720bac5b8b456e";
+
+    /// Quests that ask for markers: "two" for two of them, "same" for one at a place of "two"'s,
+    /// "raid" in one raid, and "plant" for a marker and some water to leave.
+    fn marks_book() -> Book {
+        let mark = |id: &str, zone: &str, map: &str| format!(r#"{{"id":"{id}","type":"mark","description":"{id}","count":1,"markerItem":"i3","maps":["{map}"],"zones":[{{"id":"{zone}","map":"{map}","position":{{"x":1,"y":2,"z":3}}}}]}}"#);
+        let plant = |id: &str, zone: &str, item: &str| format!(r#"{{"id":"{id}","type":"plantItem","description":"{id}","count":1,"items":["{item}"],"maps":["{WOODS}"],"zones":[{{"id":"{zone}"}}]}}"#);
+        let quest = |id: &str, goals: &[String]| format!(r#""{id}":{{"id":"{id}","name":"{id}","restartable":false,"taskRequirements":[],"objectives":[{}]}}"#, goals.join(","));
+        let all = [
+            quest("two", &[mark("two-1", "z1", WOODS), mark("two-2", "z2", SHORE)]),
+            quest("same", &[mark("same-1", "z1", WOODS)]),
+            quest("raid", &[mark("raid-1", "z3", WOODS), mark("raid-2", "z4", WOODS)]),
+            quest("plant", &[plant("plant-1", "z5", "i3"), plant("plant-2", "z6", "i2")]),
+        ];
+        Book::parse(&format!(r#"{{"data":{{"tasks":{{{}}}}}}}"#, all.join(",")), r#"{"data":{"raid-1":"Mark it (In one raid)"}}"#, r#"{"data":{"i2 Name":"Water","i3 Name":"Marker"}}"#, "{}").unwrap()
+    }
+    /// The goals done, after quests changed and markers went down, each with its hour.
+    fn done_after(quests: &[(u32, &str, Quest)], marked: &[(u32, &str)]) -> Vec<String> {
+        let at = |hour: &u32| format!("2026-12-08T{hour:02}:00:00.000");
+        let changes: Vec<Change> = quests.iter().map(|(h, id, q)| (id.to_string(), *q, at(h))).collect();
+        let placed: Vec<Placed> = marked.iter().map(|(h, z)| Placed { at: at(h), zones: vec![z.to_string()] }).collect();
+        let mut all: Vec<String> = done(&marks_book(), &changes, &placed).into_iter().collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn a_goal_is_done_once_its_place_is_marked() {
+        use Quest::*;
+        assert_eq!(done_after(&[(1, "two", Started)], &[(2, "z1")]), ["two-1"]);
+        assert_eq!(done_after(&[(1, "two", Started)], &[(2, "z1"), (3, "z2")]), ["two-1", "two-2"]);
+        assert_eq!(done_after(&[(1, "plant", Started)], &[(2, "z5"), (3, "z6")]), ["plant-1"], "only a marker is logged as one");
+    }
+
+    #[test]
+    fn a_marker_from_before_the_quest_started_again_does_not_count() {
+        use Quest::*;
+        assert!(done_after(&[(2, "two", Started)], &[(1, "z1")]).is_empty());
+        assert!(done_after(&[(1, "two", Started), (3, "two", Failed), (4, "two", Started)], &[(2, "z1")]).is_empty());
+        assert_eq!(done_after(&[(1, "two", Started), (3, "two", Failed), (4, "two", Started)], &[(2, "z1"), (5, "z1")]), ["two-1"]);
+    }
+
+    #[test]
+    fn a_marker_two_quests_could_have_wanted_counts_for_neither() {
+        use Quest::*;
+        assert!(done_after(&[(1, "two", Started), (1, "same", Started)], &[(2, "z1")]).is_empty());
+        assert_eq!(done_after(&[(1, "two", Started), (3, "same", Started)], &[(2, "z1")]), ["two-1"], "the other came later");
+        assert_eq!(done_after(&[(1, "two", Started), (3, "same", Started)], &[(2, "z1"), (4, "z1")]), ["same-1", "two-1"], "the first has its own already");
+    }
+
+    #[test]
+    fn a_goal_for_one_raid_is_never_taken_as_done() {
+        assert!(done_after(&[(1, "raid", Quest::Started)], &[(2, "z3")]).is_empty());
+    }
+
+    #[test]
+    fn a_goal_done_leaves_the_plan_and_the_shopping() {
+        let (book, all) = (marks_book(), changes(&[("two", Quest::Started)]));
+        let n = super::needs(&book, &all, &HashSet::from(["two-1".to_string()]), None);
+        assert_eq!(n.quests.len(), 1);
+        assert_eq!(n.goals.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(), ["two-2"]);
+        assert_eq!(n.done.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(), ["two-1"]);
+        assert_eq!(n.items[0].count, 1, "one marker left to bring");
+        assert_eq!(n.plan.iter().map(|s| s.map.as_str()).collect::<Vec<_>>(), ["Shoreline"]);
+        let n = super::needs(&book, &all, &HashSet::from(["two-1".to_string(), "two-2".to_string()]), None);
+        assert!(n.goals.is_empty() && n.plan.is_empty() && n.items.is_empty());
+        assert_eq!((n.quests.len(), n.done.len()), (1, 2), "still active until it is handed in");
+    }
+
+    #[test]
+    fn in_a_raid_the_goals_worth_most_there_come_first() {
+        let book = a_book();
+        let all = changes(&[("q2", Quest::Started), ("q3", Quest::Started)]);
+        let quests = |map| super::needs(&book, &all, &HashSet::new(), map).goals.into_iter().map(|g| g.text).collect::<Vec<_>>();
+        assert_eq!(quests(None), ["Eliminate Scavs", "Survive", "Plant it"], "as they were taken on");
+        assert_eq!(quests(Some("Woods")), ["Plant it", "Eliminate Scavs", "Survive"], "this map, then any map, then the rest");
+        assert_eq!(quests(Some("Ground Zero"))[0], "Survive");
+        // Marking one spot of two is half a quest. Marking the only one finishes it.
+        let all = changes(&[("two", Quest::Started), ("same", Quest::Started)]);
+        let n = super::needs(&marks_book(), &all, &HashSet::new(), Some("Woods"));
+        assert_eq!(n.goals.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(), ["same-1", "two-1", "two-2"]);
+    }
+
+    #[test]
+    fn a_marker_counts_for_the_character_that_was_on() {
+        let l = log(&(line("10:00:00", "Session mode: Regular") + &line("11:00:00", "Session mode: PvpSeason") + &line("12:00:00", "Session mode: Regular")));
+        let placed = ["09:00", "10:30", "11:30", "12:30"].map(|t| Placed { at: format!("2026-12-08T{t}:00.000"), zones: vec![] });
+        assert_eq!(l.placed("Regular", &placed).iter().map(|p| &p.at[11..16]).collect::<Vec<_>>(), ["10:30", "12:30"]);
+        assert_eq!(l.placed("PvpSeason", &placed).len(), 1);
     }
 
     #[test]
@@ -1826,8 +1998,24 @@ mod tests {
         }
         println!("mode {} raid {:?} last {:?}", log.mode, log.raid, log.last);
         let dir = std::env::temp_dir().join("rd-tarkov-book");
+        let t = std::time::Instant::now();
+        let mut markers = Markers::default();
+        markers.follow(&runs(&logs), Duration::MAX);
+        println!("{} markers in {:?}", markers.all().len(), t.elapsed());
         for (mode, changes) in &log.quests {
-            println!("{mode}: {}", serde_json::to_string(&needs(&book(&dir, mode).expect("quest data"), changes)).unwrap());
+            let book = book(&dir, mode).expect("quest data");
+            let done = done(&book, changes, &log.placed(mode, &markers.all()));
+            println!("{mode}: {}", serde_json::to_string(&super::needs(&book, changes, &done, None)).unwrap());
+            // Every goal to mark of a quest that was finished should have been seen done before that.
+            for (i, (id, _, at)) in changes.iter().enumerate().filter(|(_, c)| c.1 == Quest::Finished) {
+                let goals = book.tasks.get(id).and_then(|t| t["objectives"].as_array()).into_iter().flatten();
+                let asked: Vec<&str> = goals.filter(|o| o["optional"] != true && book.marks(o)).filter_map(|o| o["id"].as_str()).collect();
+                let before: Vec<Placed> = log.placed(mode, &markers.all()).into_iter().filter(|p| p.at < *at).collect();
+                let seen = super::done(&book, &changes[..i], &before);
+                if !asked.is_empty() {
+                    println!("{at} {} finished, {} of {} marks seen", book.say(&book.tasks[id]["name"]), asked.iter().filter(|g| seen.contains(**g)).count(), asked.len());
+                }
+            }
         }
     }
 }
