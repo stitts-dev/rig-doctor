@@ -114,24 +114,41 @@ test("the key of the page on the mini screen is marked", () => {
   assert.deepEqual(marked(null ?? {}), []);
 });
 
-test("a second press goes on to the kits, and between raids to the guns to build", () => {
+test("between raids Kits and Gunsmith have keys of their own, off the map", () => {
   const { shown } = Keys;
   const at = (page, tarkov) => ({ ...state, panel: { page, held: true, scene: "lobby" }, tarkov: { raid: null, front: true, builds: true, kits: true, ...tarkov } });
+  for (const page of ["quests", "items", "kits", "gunsmith", "power"]) {
+    assert.deepEqual(["split", "undo"].map((k) => face(k, at(page)).text), ["Kits", "Gunsmith"], page);
+    assert.deepEqual(["split", "undo"].map((k) => action(k, 0, at(page))), ["/panel/kits", "/panel/gunsmith"], page);
+  }
+  assert.equal(action("undo", 600, at("gunsmith")), "/tarkov/wiki");
+  assert.deepEqual(["split", "undo"].map((k) => face(k, at("quests", { kits: false, builds: false })).off), [true, true], "grey with nothing to show");
+  assert.equal(shown("split", at("kits")).on, true);
+  assert.equal(shown("globe", at("kits")).on, false);
+  assert.equal(shown("undo", at("gunsmith")).on, true);
+  assert.deepEqual(["globe", "match"].map((k) => face(k, at(k === "globe" ? "items" : "quests")).text), ["Items", "No raid"], "one key for each");
+  for (const s of [at("map"), at("quests", { raid: { map: "Woods", since: null } })]) assert.deepEqual(["split", "undo"].map((k) => action(k, 0, s)), ["/tarkov/zoom", "/tarkov/layer"], "the map's keys");
+});
+
+test("where they have none, a second press goes on to the kits or the guns to build", () => {
+  const { shown } = Keys;
+  const at = (page, tarkov) => ({ ...state, panel: { page, held: true, scene: "raid" }, tarkov: { raid: { map: "Woods", since: null }, front: true, builds: false, kits: true, ...tarkov } });
   assert.equal(action("globe", 0, at("items")), "/panel/kits");
   assert.equal(face("globe", at("items")).text, "Kits");
   assert.equal(action("globe", 600, at("items")), "/tarkov/items/clear", "a hold still clears the list");
   assert.equal(action("globe", 0, at("items", { kits: false })), "/panel/items", "no kits to show");
   assert.equal(action("globe", 0, at("kits")), "/panel/items");
   assert.equal(face("globe", at("items", { news: "sold" })).text, "Sold", "news comes first");
-  assert.equal(action("match", 0, at("quests")), "/panel/gunsmith");
-  assert.equal(face("match", at("quests")).text, "Gunsmith");
-  assert.equal(action("match", 0, at("gunsmith")), "/panel/quests");
-  assert.equal(action("match", 0, at("quests", { builds: false })), "/panel/quests", "nothing to build");
-  assert.equal(action("match", 0, at("quests", { raid: { map: "Woods", since: null } })), "/panel/quests", "not in a raid");
-  assert.equal(face("match", at("quests", { found: true })).text, "Match found");
   assert.equal(shown("globe", at("kits")).on, true);
-  assert.equal(shown("match", at("gunsmith")).on, true);
-  assert.equal(shown("match", { ...at("gunsmith"), tarkov: null }).on, false, "with the game closed the key is League's");
+  const away = (page, tarkov) => at(page, { raid: null, front: false, builds: true, ...tarkov });
+  assert.equal(action("match", 0, away("quests")), "/panel/gunsmith");
+  assert.equal(face("match", away("quests")).text, "Gunsmith");
+  assert.equal(action("match", 0, away("gunsmith")), "/panel/quests");
+  assert.equal(action("match", 0, away("quests", { builds: false })), "/panel/quests", "nothing to build");
+  assert.equal(action("match", 0, at("quests")), "/panel/quests", "not in a raid");
+  assert.equal(face("match", away("quests", { found: true })).text, "Match found");
+  assert.equal(shown("match", away("gunsmith")).on, true);
+  assert.equal(shown("match", { ...away("gunsmith"), tarkov: null }).on, false, "with the game closed the key is League's");
 });
 
 test("tabbed out of Tarkov the window keys do their own jobs, and the raid stays", () => {
@@ -211,8 +228,8 @@ test("tarkov", () => {
   assert.equal(action("work", 0, on({})), "/tarkov/map");
   assert.equal(action("work", 600, on({})), "/tarkov/map/other");
   assert.equal(action("grid", 900, on({})), "/tarkov/next", "no hold of its own");
-  assert.equal(action("split", 0, on({})), "/tarkov/zoom");
-  assert.equal(action("split", 600, on({})), "/tarkov/extracts");
+  assert.equal(action("split", 0, on({ raid })), "/tarkov/zoom");
+  assert.equal(action("split", 600, on({ raid })), "/tarkov/extracts");
   assert.deepEqual(look("undo", on({ raid, quests: false })), ["exit", "Extracts", false, false]);
   assert.deepEqual(look("undo", on({ raid, quests: true })), ["book", "Quests", false, false]);
   assert.equal(action("undo", 0, on({ raid, picked: true })), "/tarkov/layer");

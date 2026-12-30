@@ -37,7 +37,7 @@ While Tarkov runs:
 | Globe key: Items | White with "Insurance" or "Sold" when something came in. A press holds the items page and counts as having seen it. A hold clears what came in |
 | Put back key: Wiki | Opens the picked quest's wiki page. In a raid it takes a hold, since the browser covers the game |
 | Items key, on the items page: Kits | A press holds the kits page, and another goes back to the items. Previous and Next step through the kits |
-| Match key, on the quests page between raids: Gunsmith | A press holds the page of guns to build, and another goes back to the quests. Previous and Next step through them, and a hold of Put back opens the quest's wiki page |
+| Zoom and Put back keys, between raids with another page than the map up: Kits and Gunsmith | A press holds that page, grey with nothing on it. Previous and Next step through it, and a hold of Gunsmith opens the quest's wiki page. Map gives the two keys back. In a raid a second press of Items brings up the kits; tabbed out of the game, a second press of Match the guns to build |
 | Mini screen | Raid, map, quests and items pages in a raid. Quests, items, history, network and hardware between raids |
 
 - Quests page: in a raid, the goals that can be done on this map, then goals that count anywhere. Between raids, every active quest with its maps, and the map most of them share.
