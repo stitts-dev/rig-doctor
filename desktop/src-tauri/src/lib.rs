@@ -796,7 +796,6 @@ pub fn run() {
             // First: it looks at whether the app was here before.
             let first = wallpaper::settle(&app_dir(app.handle()));
             let args: Vec<String> = std::env::args().collect();
-            let closed = wallpaper::starts_closed(wallpaper::on(app.handle()), first, &args);
             app.manage(AppState {
                 geo: Mutex::new(GeoCache::load(dir.join("geo-cache.json"))),
                 config_path: dir.join("config.json"),
@@ -805,20 +804,21 @@ pub fn run() {
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
             deck::start(app.handle());
-            update::start(app.handle(), closed);
             wallpaper::start(app.handle());
             #[cfg(windows)]
             if let Err(e) = wallpaper::tray(app.handle()) {
                 eprintln!("tray: {e}");
             }
-            // The desktop is the app's face, so its window starts out of the way: in the tray in
-            // wallpaper mode, otherwise (started at sign-in for the panel's sake) in the taskbar.
+            let closed = wallpaper::starts_closed(wallpaper::has_tray(app.handle()), first, &args);
+            update::start(app.handle(), closed);
+            // The app runs in the background, so its window starts out of the way: behind its icon by
+            // the clock, or without one (started at sign-in for the panel's sake) in the taskbar.
             // Minimized before it is hidden, because the page stops drawing its globe only when the
             // window is minimized.
             if closed {
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.minimize();
-                    if wallpaper::on(app.handle()) {
+                    if wallpaper::has_tray(app.handle()) {
                         let _ = main.hide();
                     }
                 }
@@ -846,14 +846,14 @@ pub fn run() {
             Ok(())
         })
         // The panel window has no close button and must not outlive the app: closing the main
-        // window ends everything. Except in wallpaper mode, where closing it only hides it: the
-        // desktop keeps running, and the tray brings the window back or quits.
+        // window ends everything. Except where the app has its icon by the clock: closing it only hides
+        // it, everything keeps running, and the icon brings the window back or quits.
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
             }
             match event {
-                tauri::WindowEvent::CloseRequested { api, .. } if wallpaper::on(window.app_handle()) => {
+                tauri::WindowEvent::CloseRequested { api, .. } if wallpaper::has_tray(window.app_handle()) => {
                     api.prevent_close();
                     // Minimized first, so its globe stops drawing (see setup).
                     let _ = window.minimize();

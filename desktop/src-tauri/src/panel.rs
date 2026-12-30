@@ -445,7 +445,9 @@ pub async fn panel_set_autostart(app: AppHandle, on: bool) -> Result<Status, Str
         set_autostart(on)?;
         #[cfg(not(windows))]
         let _ = on;
-        status(&panel)
+        let now = status(&panel)?;
+        crate::wallpaper::tray_shows(&app, None, Some(now.autostart));
+        Ok(now)
     })
     .await
 }
