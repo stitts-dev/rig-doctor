@@ -1122,6 +1122,7 @@ mod win {
                 down_mbps: round1(down as f64 * 8.0 / 1e6 / secs),
                 up_mbps: round1(up as f64 * 8.0 / 1e6 / secs),
                 ingame: None,
+                gunsmith: None,
                 tarkov: None,
                 coach: None,
                 chat: Default::default(),
