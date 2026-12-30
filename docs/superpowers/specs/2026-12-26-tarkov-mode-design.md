@@ -36,6 +36,8 @@ While Tarkov runs:
 | Focus and Grid keys: Previous, Next | Step through quests: on the map, those with goals there; elsewhere, every active one, with its goals and items |
 | Globe key: Items | White with "Insurance" or "Sold" when something came in. A press holds the items page and counts as having seen it. A hold clears what came in |
 | Put back key: Wiki | Opens the picked quest's wiki page. In a raid it takes a hold, since the browser covers the game |
+| Items key, on the items page: Kits | A press holds the kits page, and another goes back to the items. Previous and Next step through the kits |
+| Match key, on the quests page between raids: Gunsmith | A press holds the page of guns to build, and another goes back to the quests. Previous and Next step through them, and a hold of Put back opens the quest's wiki page |
 | Mini screen | Raid, map, quests and items pages in a raid. Quests, items, history, network and hardware between raids |
 
 - Quests page: in a raid, the goals that can be done on this map, then goals that count anywhere. Between raids, every active quest with its maps, and the map most of them share.
@@ -46,6 +48,9 @@ While Tarkov runs:
 - When a raid ends, a held Tarkov page is let go and the menu pages take turns. If the next raid is joined within 60 s it was a transit, and the page comes back. **[call]** The logs don't tell the two apart sooner: `UserMatchOver` with status `Transfer` turned out to be an ordinary exit, and the one transit in them left through the same screens.
 - Items page: insurance to collect and flea market sales come first, until cleared or, for insurance, until it runs out. The logs don't say when something was collected.
 - History page: raids on servers, the share as a Scav, hours in raid, the middle queue time, the six servers with the lowest middle ping over at least three raids, and the last six raids. It covers every character, and only the logs still on disk.
+- Kits page: the player's loadouts on the left, the one to take in white and the one being looked at outlined; its gun, ammo, gear, cost and way to play on the right. The one to take has the gun the most active quests ask for on the map, else is meant for the map, else is the first. A goal that also asks for a part or for clothes isn't counted, since the kit as it is wouldn't do. **[call]**
+- The kits are `kits.json` in the app's Tarkov folder, read when the app starts and when the game closes. The app comes with none, since what is worth taking changes with the season and the player. Each kit has a `name`, `role`, `how`, `gun` (`id`, `name`, and `picture`, the id of the gun put together), `ammo` and `gear` (`id`, `name`, `count`), and may have a `cost` in roubles and the `maps` it is meant for. Ids are the game's own.
+- Gunsmith page: every `buildWeapon` goal of the active quests, then of those that could be taken next, with the numbers and parts it asks for. Never one that is finished. It is kept on disk, so it shows with the game closed, where no key steps through it: the guns to build now, or else all of them, take turns of 30 s. It is let go when a raid begins.
 - Long lists turn their own pages. The offline and GPU hot pages still come first.
 
 ## Rules
@@ -65,6 +70,9 @@ While Tarkov runs:
 - No typing on the deck, so a quest is found by stepping to it.
 - Logs say when a quest starts, fails or finishes, not how many items were handed over, so the counts are what the quest asks for in total.
 - If Tarkov's logs were deleted, quests taken before that are unknown.
+- The quest data gives what a build must have, not a finished build that has it. The wiki page shows one.
+- The logs don't say which kit was brought into a raid, so the page can't tell which one works best.
+- A kit's cost is what the list says, not today's price.
 - Hideout items are not included: hideout levels are not in the logs.
 
 ## Tests

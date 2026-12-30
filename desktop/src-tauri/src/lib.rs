@@ -27,6 +27,7 @@ pub mod helper_proto;
 pub mod home;
 pub mod matches;
 pub mod launchd;
+pub mod loadout;
 pub mod passport;
 #[cfg(unix)]
 pub mod mac_helper;

@@ -115,6 +115,8 @@ pub struct Snapshot {
     pub ingame: Option<InGame>,
     /// Set while Escape from Tarkov runs, in front or not.
     pub tarkov: Option<crate::tarkov::Tarkov>,
+    /// What the Gunsmith quests want built. Sent only while its page is up.
+    pub gunsmith: Option<crate::loadout::Bench>,
     /// Set while League runs and Voxren's companion answers.
     pub coach: Option<crate::coach::Coach>,
     /// The last screenshot chat. Its pictures are sent only while its page is up.
@@ -184,6 +186,9 @@ pub enum Page {
     Map,
     Quest,
     History,
+    Kits,
+    /// Kept when Tarkov closes, since a gun to build is planned outside it too.
+    Gunsmith,
     Crash,
     Power,
     Visual,
@@ -201,11 +206,12 @@ impl Page {
 
     /// Whether the page exists only while Tarkov runs.
     pub fn tarkov(self) -> bool {
-        matches!(self, Page::Raid | Page::Quests | Page::Items | Page::Map | Page::Quest | Page::History)
+        matches!(self, Page::Raid | Page::Quests | Page::Items | Page::Map | Page::Quest | Page::History | Page::Kits)
     }
 
-    /// `coach`: what the coach has to show, if anything.
-    pub fn next(self, tarkov: bool, coach: Option<&crate::coach::Coach>) -> Page {
+    /// `builds`: whether there are guns to build and time for it. `coach`: what the coach has to
+    /// show, if anything.
+    pub fn next(self, tarkov: bool, builds: bool, coach: Option<&crate::coach::Coach>) -> Page {
         const COACH: [Page; 3] = [Page::Call, Page::Plan, Page::Matchup];
         let from = COACH.iter().position(|p| *p == self).map_or(0, |i| i + 1);
         let next = COACH[from..].iter().copied().find(|p| coach.is_some_and(|c| c.has(*p)));
@@ -213,21 +219,23 @@ impl Page {
             Page::Clock => Page::Net,
             Page::Net => Page::Sys,
             Page::Sys => Page::Power,
-            Page::Power if tarkov => Page::Raid,
-            Page::Power | Page::Call | Page::Plan => next.unwrap_or_default(),
+            Page::Power if builds => Page::Gunsmith,
+            Page::Power | Page::Gunsmith if tarkov => Page::Raid,
+            Page::Power | Page::Gunsmith | Page::Call | Page::Plan => next.unwrap_or_default(),
             Page::Raid if tarkov => Page::Map,
             Page::Map | Page::Quest if tarkov => Page::Quests,
             Page::Quests if tarkov => Page::Items,
-            Page::Items if tarkov => Page::History,
+            Page::Items if tarkov => Page::Kits,
+            Page::Kits if tarkov => Page::History,
             _ => Page::Clock,
         }
     }
 
     /// The page `next` would have come from. A page outside the round goes back to the clock.
-    pub fn previous(self, tarkov: bool, coach: Option<&crate::coach::Coach>) -> Page {
+    pub fn previous(self, tarkov: bool, builds: bool, coach: Option<&crate::coach::Coach>) -> Page {
         let mut page = Page::Clock;
         loop {
-            match page.next(tarkov, coach) {
+            match page.next(tarkov, builds, coach) {
                 next if next == self => return page,
                 Page::Clock => return Page::Clock,
                 next => page = next,
@@ -510,6 +518,9 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
     }
     let mut snap = read(&panel)?;
     snap.tarkov = app.state::<Arc<crate::tarkov::Watch>>().now();
+    if [shown, snap.hold].contains(&Some(Page::Gunsmith)) {
+        snap.gunsmith = Some(app.state::<Arc<crate::loadout::Store>>().bench());
+    }
     let coach = app.state::<Arc<crate::coach::Watch>>();
     if shown == Some(Page::Call) {
         coach.looked();
@@ -1136,17 +1147,20 @@ mod tests {
 
     #[test]
     fn page_next_cycles() {
-        let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov, None); p }).take(n).collect::<Vec<_>>();
+        let from = |mut p: Page, tarkov: bool, n: usize| std::iter::repeat_with(move || { p = p.next(tarkov, tarkov, None); p }).take(n).collect::<Vec<_>>();
         assert_eq!(from(Page::Clock, false, 4), [Page::Net, Page::Sys, Page::Power, Page::Clock]);
-        assert_eq!(from(Page::Clock, true, 9), [Page::Net, Page::Sys, Page::Power, Page::Raid, Page::Map, Page::Quests, Page::Items, Page::History, Page::Clock]);
-        assert_eq!(Page::Quests.next(false, None), Page::Clock, "the game closed while its page was up");
+        assert_eq!(from(Page::Clock, true, 11), [Page::Net, Page::Sys, Page::Power, Page::Gunsmith, Page::Raid, Page::Map, Page::Quests, Page::Items, Page::Kits, Page::History, Page::Clock]);
+        assert_eq!(Page::Power.next(false, true, None), Page::Gunsmith, "with the game closed too");
+        assert_eq!(Page::Gunsmith.next(false, true, None), Page::Clock);
+        assert_eq!(Page::Power.next(true, false, None), Page::Raid);
+        assert_eq!(Page::Quests.next(false, false, None), Page::Clock, "the game closed while its page was up");
         for tarkov in [false, true] {
-            for page in from(Page::Clock, tarkov, 9) {
-                assert_eq!(page.next(tarkov, None).previous(tarkov, None), page);
+            for page in from(Page::Clock, tarkov, 11) {
+                assert_eq!(page.next(tarkov, tarkov, None).previous(tarkov, tarkov, None), page);
             }
         }
         for page in [Page::Crash, Page::Quest] {
-            assert_eq!(page.previous(true, None), Page::Clock);
+            assert_eq!(page.previous(true, true, None), Page::Clock);
         }
     }
 

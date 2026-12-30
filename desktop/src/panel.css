@@ -34,6 +34,8 @@ b { font-weight: 700; }
 #stage[data-page="quests"] #page-quests,
 #stage[data-page="items"] #page-items,
 #stage[data-page="quest"] #page-quest,
+#stage[data-page="kits"] #page-kits,
+#stage[data-page="gunsmith"] #page-gunsmith,
 #stage[data-page="map"] #page-map,
 #stage[data-page="crash"] #page-crash,
 #stage[data-page="call"] #page-call,
@@ -153,6 +155,60 @@ b { font-weight: 700; }
 .tables td:last-child { padding: 0; }
 .tables td.n { text-align: right; font-weight: 700; }
 .tables td.dim { color: var(--ink-3); }
+
+/* Kits: all of them on the left, the one to take in white, and what is in one on the right. */
+#kitsNone, #gunsmithNone { font-size: 25px; }
+:is(#page-kits, #page-gunsmith) [hidden] { display: none; }
+#kitsBody { flex: 1; min-height: 0; display: grid; grid-template-columns: 196px 1fr; gap: 24px; }
+#kitsList { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#kitsList li { height: 59px; padding: 6px 12px; border: 2px solid var(--ink-4); display: flex; flex-direction: column; justify-content: center; }
+#kitsList li.at { border-color: var(--ink); }
+#kitsList li.take { background: var(--ink); color: #000; border-color: var(--ink); }
+/* White on white has no edge to show, so looking at it is a line inside. */
+#kitsList li.take.at { box-shadow: inset 0 0 0 2px #000; }
+#kitsList b { font-size: 20px; line-height: 23px; }
+#kitsList span { font-size: 14px; line-height: 17px; color: #a8a8a8; }
+#kitsList li.take span { color: #333; }
+#kitsList b, #kitsList span, #kitGun, #buildGun, #buildQuest, #kitQuests, #kitWhy { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#kit, #gunsmithBody { min-width: 0; display: flex; flex-direction: column; }
+#kitTop, #buildTop { display: flex; justify-content: space-between; gap: 16px; }
+#kitTop > :first-child, #buildTop > :first-child { flex: 1; min-width: 0; }
+#kitWhy, #buildState { font-size: 15px; letter-spacing: 0.06em; }
+#kitGun, #buildGun { font-size: 32px; line-height: 38px; }
+#kitTop p { font-size: 18px; line-height: 24px; white-space: nowrap; }
+#kitCost { color: #a8a8a8; margin-left: 8px; }
+#kitPicture, #buildPicture { flex: none; width: 210px; height: 90px; }
+#kitPicture img, #buildPicture img { width: 100%; height: 100%; object-fit: contain; object-position: right center; filter: grayscale(1) brightness(1.15); }
+#kitHow { font-size: 17px; line-height: 21px; margin: 8px 0; }
+#kitQuests { font-size: 15px; line-height: 20px; margin-top: auto; color: #a8a8a8; }
+.pieces { list-style: none; padding: 0; display: grid; }
+.pieces li { display: flex; align-items: center; min-width: 0; }
+.pieces img { flex: none; object-fit: contain; }
+#kitGear { grid-template-columns: repeat(6, 1fr); gap: 4px 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+#kitGear li { flex-direction: column; }
+#kitGear img { width: 48px; height: 48px; }
+#kitGear span { max-width: 100%; height: 28px; font-size: 12px; line-height: 14px; text-align: center; overflow: hidden; }
+
+/* A gun to build: what it has to reach, then the parts it must have. */
+#gunsmithBody { flex: 1; min-height: 0; }
+#buildQuest { font-size: 17px; line-height: 22px; color: #a8a8a8; }
+#buildSpecs { display: flex; margin: 8px 0 6px; padding: 7px 0; border: solid var(--line); border-width: 1px 0; }
+#buildSpecs div { flex: 1; min-width: 0; }
+#buildSpecs span { display: block; font-size: 14px; line-height: 17px; color: #a8a8a8; white-space: nowrap; }
+#buildSpecs b { font-size: 21px; line-height: 26px; white-space: nowrap; }
+#buildSpecs.many b { font-size: 18px; }
+#buildParts { grid-template-columns: 1fr 1fr; gap: 2px 18px; }
+#buildParts.few { grid-template-columns: 1fr; }
+#buildParts li { height: 39px; gap: 10px; font-size: 14px; line-height: 17px; }
+#buildParts.few li { font-size: 19px; line-height: 22px; }
+#buildParts img { width: 38px; height: 38px; }
+#buildParts.two li { height: 62px; font-size: 22px; line-height: 26px; }
+#buildParts.two img { width: 62px; height: 62px; }
+#buildParts.two .any::before { margin: 0 24px; }
+#buildNext { margin-top: auto; font-size: 15px; line-height: 20px; color: #a8a8a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#buildParts span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#buildParts .any { font-weight: 700; }
+#buildParts .any::before { content: ""; flex: none; width: 14px; height: 14px; margin: 0 12px; border: 2px solid var(--ink-3); }
 
 /* The coach's pages take the whole stage, with the game's clock in place of the time of day. */
 .coach { inset: 20px 28px 22px; justify-content: flex-start; gap: 20px; }

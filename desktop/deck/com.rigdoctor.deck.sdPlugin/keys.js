@@ -35,10 +35,14 @@
   };
 
   /** The key that brings up each page. */
-  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe", call: "match", plan: "work", matchup: "work", chat: "undo" };
+  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe", kits: "globe", gunsmith: "match", call: "match", plan: "work", matchup: "work", chat: "undo" };
 
   /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
   const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
+
+  /** On the items page the Items key goes on to the kits, and between raids the Match key goes on from the quests to the guns to build. */
+  const toKits = (state) => state.panel?.page === "items" && !!state.tarkov.kits;
+  const toBuilds = (state) => state.panel?.page === "quests" && !state.tarkov.raid && !!state.tarkov.builds;
 
   /** Whether those keys are the coach's now. */
   const coaching = (state) => !!state?.coach?.front;
@@ -68,13 +72,14 @@
    */
   function face(kind, state, local = {}) {
     if (state?.tarkov && state.panel?.scene !== "game") {
-      if (kind === "match") return raidFace(state.tarkov);
+      if (kind === "match") return toBuilds(state) && !state.tarkov.found ? key("wrench", "Gunsmith") : raidFace(state.tarkov);
       if (kind === "route") return serverFace(state.tarkov);
     }
     if (steering(state)) {
       // It names what the map shows now. The wiki opens over the game, so it takes a hold.
       if (kind === "undo" && state.tarkov.quests) return key("book", "Quests");
       if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
+      if (kind === "globe" && toKits(state)) return key("vest", "Kits");
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
     if (coaching(state)) {
@@ -158,7 +163,7 @@
    */
   function shown(kind, state, local) {
     const f = face(kind, state, local);
-    const mine = KEY_OF[state?.panel?.page] === kind && (steering(state) || coaching(state) || (kind !== "work" && kind !== "globe"));
+    const mine = KEY_OF[state?.panel?.page] === kind && (steering(state) || coaching(state) || (kind !== "work" && kind !== "globe")) && (state.panel.page !== "gunsmith" || !!state.tarkov);
     const afk = state?.panel?.scene === "afk";
     return { ...f, off: !!f.off || (afk && !f.alert), on: mine && !afk };
   }
@@ -172,10 +177,11 @@
   /** The request a press makes, or null. */
   function action(kind, heldMs, state) {
     if (state?.tarkov && state.panel?.scene !== "game") {
-      if (kind === "match") return "/panel/quests";
+      if (kind === "match") return toBuilds(state) && !state.tarkov.found ? "/panel/gunsmith" : "/panel/quests";
       if (kind === "route") return state.tarkov.raid ? "/panel/raid" : "/panel/history";
     }
     if (steering(state)) {
+      if (kind === "globe" && heldMs < HOLD_MS && toKits(state) && !state.tarkov.news) return "/panel/kits";
       if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
     }
     if (coaching(state)) {

@@ -9,6 +9,7 @@
 use crate::panel::{Page, Panel};
 use crate::advisor;
 use crate::extracts::{ways, Listed, Output, Way};
+use crate::loadout::{self, Kits, Store};
 use crate::position::{self, Here};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +25,7 @@ use tauri::{AppHandle, Manager};
 const GAME: &str = "EscapeFromTarkov.exe";
 const DATA: &str = "https://json.tarkov.dev";
 const PICTURES: &str = "https://assets.tarkov.dev";
-const WIKI: &str = "https://escapefromtarkov.fandom.com/wiki/";
+pub(crate) const WIKI: &str = "https://escapefromtarkov.fandom.com/wiki/";
 /// How often the logs are read while the game runs, and how often it is looked for while it doesn't.
 const EVERY: Duration = Duration::from_secs(2);
 const IDLE_EVERY: Duration = Duration::from_secs(5);
@@ -75,7 +76,7 @@ const MAPS: &[Map] = &[
     map("6abfb97d7cf98258c40ebf11", "End_of_line", "", "End of the Line", 40),
 ];
 
-fn map_named(id: &str) -> Option<&'static str> {
+pub(crate) fn map_named(id: &str) -> Option<&'static str> {
     MAPS.iter().find(|m| m.id == id).map(|m| m.name)
 }
 
@@ -494,8 +495,8 @@ impl Reader {
 // ---------- quests ----------
 
 /// The public quest data for one game mode, with its words filled in.
-struct Book {
-    tasks: HashMap<String, Value>,
+pub(crate) struct Book {
+    pub(crate) tasks: HashMap<String, Value>,
     words: HashMap<String, String>,
     items: HashMap<String, String>,
     exits: HashMap<String, Vec<Exit>>,
@@ -554,7 +555,7 @@ fn ids(v: &Value) -> impl Iterator<Item = &str> {
 }
 
 impl Book {
-    fn parse(tasks: &str, tasks_en: &str, items_en: &str, exits: &str) -> Option<Book> {
+    pub(crate) fn parse(tasks: &str, tasks_en: &str, items_en: &str, exits: &str) -> Option<Book> {
         let mut v: Value = serde_json::from_str(tasks).ok()?;
         let Value::Object(tasks) = v["data"]["tasks"].take() else { return None };
         let mut items = words(items_en)?;
@@ -562,13 +563,44 @@ impl Book {
         Some(Book { tasks: tasks.into_iter().collect(), words: words(tasks_en)?, items, exits: serde_json::from_str(exits).ok()? })
     }
 
-    fn say(&self, key: &Value) -> String {
+    pub(crate) fn say(&self, key: &Value) -> String {
         let key = key.as_str().unwrap_or_default();
         self.words.get(key).map_or(key, String::as_str).to_string()
     }
 
-    fn name<'a>(&'a self, id: &'a str) -> &'a str {
+    pub(crate) fn name<'a>(&'a self, id: &'a str) -> &'a str {
         self.items.get(&format!("{id} Name")).map_or(id, String::as_str)
+    }
+
+    /// The id of a gun put together, which goes by the gun's own name.
+    pub(crate) fn whole(&self, id: &str) -> Option<&str> {
+        let name = format!("{} Default", self.items.get(&format!("{id} Name"))?);
+        self.items.iter().find(|(_, n)| **n == name)?.0.strip_suffix(" Name")
+    }
+
+    /// The quests finished after these messages, with every one that had to be before those could start.
+    fn finished(&self, changes: &[Change]) -> HashSet<&str> {
+        let mut now: HashMap<&str, Quest> = HashMap::new();
+        for c in changes {
+            let Some((id, task)) = self.tasks.get_key_value(&c.0) else { continue };
+            if c.1 == Quest::Started && now.get(id.as_str()) == Some(&Quest::Finished) && task["restartable"] != true {
+                // The character was reset, as in `active`.
+                now.clear();
+            }
+            now.insert(id, c.1);
+        }
+        let mut done: HashSet<&str> = now.iter().filter(|(_, state)| **state == Quest::Finished).map(|(id, _)| *id).collect();
+        let mut look: Vec<&str> = now.into_keys().collect();
+        while let Some(id) = look.pop() {
+            for r in self.tasks[id]["taskRequirements"].as_array().into_iter().flatten().filter(|r| ids(&r["status"]).eq(["complete"])) {
+                if let Some((before, _)) = r["task"].as_str().and_then(|t| self.tasks.get_key_value(t)) {
+                    if done.insert(before) {
+                        look.push(before);
+                    }
+                }
+            }
+        }
+        done
     }
 
     /// What to call the things a goal accepts: the one thing's name, else the goal's own words for
@@ -996,6 +1028,7 @@ pub struct Tarkov {
     pub news: News,
     pub history: History,
     pub view: View,
+    pub kits: Kits,
     /// The ways out of the raid that is on.
     pub ways: Vec<Way>,
     /// Whether they are the game's own list, and not every one there could be.
@@ -1013,6 +1046,7 @@ struct Reading {
     found: bool,
     news: News,
     history: History,
+    kits: Kits,
     ways: Vec<Way>,
     listed: bool,
     trail: Vec<Here>,
@@ -1029,6 +1063,8 @@ pub struct View {
     pub zoom: usize,
     /// Whether the map shows the quests' goals. Otherwise it shows the ways out.
     pub quests: bool,
+    /// The kit being looked at. None is the one to take.
+    pub kit: Option<String>,
 }
 
 /// A deck key that steers the map and quest pages.
@@ -1044,7 +1080,7 @@ pub enum Key {
 }
 
 /// The item `by` steps from `now`, going round. The first, or the last, when `now` isn't there.
-fn step(all: &[String], now: Option<&String>, by: isize) -> Option<String> {
+pub(crate) fn step(all: &[String], now: Option<&String>, by: isize) -> Option<String> {
     let n = all.len() as isize;
     let at = now.and_then(|q| all.iter().position(|a| a == q)).map_or(if by > 0 { 0 } else { n - 1 }, |i| (i as isize + by).rem_euclid(n.max(1)));
     all.get(at as usize).cloned()
@@ -1081,6 +1117,11 @@ impl Tarkov {
     /// What a key press changes, and the page it brings up. `page` is the one showing.
     fn press(&self, key: Key, page: Page) -> Option<(View, Page)> {
         let mut v = self.view.clone();
+        if let (Page::Kits, Key::Next | Key::Previous) = (page, key) {
+            let all: Vec<String> = self.kits.all.iter().map(|k| k.name.clone()).collect();
+            v.kit = Some(step(&all, v.kit.as_ref().or(all.get(self.kits.pick)), if key == Key::Next { 1 } else { -1 })?);
+            return Some((v, page));
+        }
         let raid = self.raid.as_ref().map(|r| r.map.clone());
         let map = v.map.clone().or(raid).or_else(|| self.maps().into_iter().next())?;
         match key {
@@ -1247,7 +1288,7 @@ impl Watch {
 
     /// Answers whether a raid just ended.
     fn put(&self, r: Reading) -> bool {
-        let Reading { raid, last, needs, found, news, history, ways, listed, trail } = r;
+        let Reading { raid, last, needs, found, news, history, kits, ways, listed, trail } = r;
         let Ok(mut now) = self.0.lock() else { return false };
         let (mut view, before, was) = now.take().map_or_else(Default::default, |t| (t.view, t.raid, t.trail));
         let ended = raid.is_none() && before.is_some();
@@ -1265,14 +1306,14 @@ impl Watch {
         if let Some(n) = &needs {
             view.quest = view.quest.filter(|q| n.quests.iter().any(|a| a.name == *q));
         }
-        *now = Some(Tarkov { raid, last, needs, found, news, history, view, ways, listed, trail });
+        *now = Some(Tarkov { raid, last, needs, found, news, history, view, kits, ways, listed, trail });
         ended
     }
 }
 
 // ---------- pictures ----------
 
-/// Where a picture the panel asks for comes from: an item's icon, a drawn map, or one tile of a map
+/// Where a picture the panel asks for comes from: an item's icon or its larger picture, a drawn map, or one tile of a map
 /// that exists only as tiles. None for anything else, so the page can't make this fetch other things.
 fn picture_url(name: &str) -> Option<String> {
     let plain = |s: &str| !s.is_empty() && s.len() < 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
@@ -1282,6 +1323,7 @@ fn picture_url(name: &str) -> Option<String> {
     }
     match parts[..] {
         ["icon", id] => Some(format!("{PICTURES}/{id}-icon.webp")),
+        ["large", id] => Some(format!("{PICTURES}/{id}-512.webp")),
         ["map", file] => Some(format!("{PICTURES}/maps/svg/{file}.svg")),
         ["icebreaker", floor, z, x, y] => Some(format!("https://maps.tarkov.dev/icebreaker/{floor}/{z}/{x}/{y}.png")),
         [set @ ("labs_v4" | "labyrinth"), floor, z, x, y] => Some(format!("{PICTURES}/maps/{set}/{floor}/{z}/{x}/{y}.png")),
@@ -1324,7 +1366,7 @@ fn let_go(panel: &Panel) -> Option<Page> {
 
 /// Follows the game for as long as the app runs.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
+fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: impl Fn()) {
     let mut reader = Reader::default();
     let mut books: HashMap<&'static str, Book> = HashMap::new();
     let mut retry: Option<std::time::Instant> = None;
@@ -1335,6 +1377,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
     // The page let go when the last raid ended, to bring back if that was only a change of map.
     let mut held: Option<Page> = None;
     let mut raiding = false;
+    let mut own = loadout::kits(dir);
     let shots = position::folder();
     let mut output = Output::default();
     // When the raid that is on began.
@@ -1351,6 +1394,7 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
                 let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
+                own = loadout::kits(dir);
                 (output, began, first) = (Output::default(), None, false);
             }
             std::thread::sleep(IDLE_EVERY);
@@ -1385,7 +1429,15 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
             let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, log.mode == "PvpSeason", granted, list.as_deref()))).unwrap_or_default();
-            if watch.put(Reading { ways, listed: list.is_some(), trail: trail.clone(), raid: log.raid.clone(), last: log.last.clone(), needs: book.map(|b| needs(b, changes)), found: log.found, news, history: past.clone() }) {
+            let needs = book.map(|b| needs(b, changes));
+            let on = book.map_or_else(Vec::new, |b| b.active(changes));
+            // Between raids, the kit for the raid to play next.
+            let map = log.raid.as_ref().map(|r| &r.map).or_else(|| Some(&needs.as_ref()?.plan.first()?.map));
+            let kits = book.map(|b| loadout::choose(own.clone(), b, &on, map.map(String::as_str))).unwrap_or_default();
+            if let Some(b) = book {
+                store.put(loadout::builds(b, &on, &b.finished(changes)), dir);
+            }
+            if watch.put(Reading { ways, listed: list.is_some(), trail: trail.clone(), raid: log.raid.clone(), last: log.last.clone(), needs, kits, found: log.found, news, history: past.clone() }) {
                 // Dead or out: the page held for the raid goes, and the menu pages take turns.
                 held = let_go(panel);
             }
@@ -1405,6 +1457,12 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
             // It was a transit: the same page again, now of the new map, unless another is held.
             if let (Some(page), Ok(mut hold)) = (held.take(), panel.hold.lock()) {
                 hold.get_or_insert(page);
+            }
+        }
+        if log.raid.is_some() && !raiding {
+            // Nothing is built in a raid, so its page makes way for the map.
+            if let Ok(mut hold) = panel.hold.lock() {
+                hold.take_if(|p| *p == Page::Gunsmith);
             }
         }
         raiding = log.raid.is_some();
@@ -1432,12 +1490,14 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
 pub fn start(app: &AppHandle) {
     let watch = Arc::new(Watch::default());
     app.manage(watch.clone());
+    let store = Arc::new(Store::open(&crate::app_dir(app).join("tarkov")));
+    app.manage(store.clone());
     #[cfg(windows)]
     {
         let panel = app.state::<Arc<Panel>>().inner().clone();
         let dir = crate::app_dir(app).join("tarkov");
         let app = app.clone();
-        std::thread::spawn(move || follow(&watch, &panel, &dir, || drop(app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ()))));
+        std::thread::spawn(move || follow(&watch, &store, &panel, &dir, || drop(app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ()))));
     }
 }
 
@@ -1759,10 +1819,45 @@ mod tests {
     }
 
     #[test]
+    fn a_quest_whose_follow_up_started_is_finished_too() {
+        let b = a_book();
+        let done = |all: &[(&str, Quest)]| {
+            let changes = changes(all);
+            let mut done: Vec<String> = b.finished(&changes).into_iter().map(String::from).collect();
+            done.sort();
+            done
+        };
+        assert!(done(&[("q1", Quest::Started)]).is_empty());
+        assert_eq!(done(&[("q2", Quest::Started)]), ["q1"]);
+        assert_eq!(done(&[("q1", Quest::Finished), ("q2", Quest::Finished)]), ["q1", "q2"]);
+        assert!(done(&[("q1", Quest::Finished), ("q1", Quest::Started)]).is_empty(), "the character was reset");
+    }
+
+    #[test]
+    fn previous_and_next_go_through_the_kits() {
+        let w = Watch::default();
+        let kits = {
+            let kit = |name: &str| serde_json::json!({ "name": name, "role": "", "how": "", "gun": { "id": "g", "name": "G" }, "ammo": { "id": "a", "name": "A" }, "gear": [] });
+            loadout::choose(serde_json::from_value(serde_json::json!([kit("A"), kit("B"), kit("C")])).unwrap(), &a_book(), &[], Some("Woods"))
+        };
+        let at = |by: usize| Some(kits.all[(kits.pick + by) % kits.all.len()].name.clone());
+        w.put(Reading { kits: kits.clone(), ..Reading::default() });
+        let view = || w.now().unwrap().view.kit;
+        assert_eq!(view(), None, "the one to take");
+        assert_eq!(w.press(Key::Next, Page::Kits), Ok(Page::Kits));
+        assert_eq!(view(), at(1), "from the one to take");
+        w.press(Key::Previous, Page::Kits).unwrap();
+        assert_eq!(view(), at(0));
+        w.press(Key::Previous, Page::Kits).unwrap();
+        assert_eq!(view(), at(kits.all.len() - 1));
+    }
+
+    #[test]
     fn only_the_sites_pictures_can_be_asked_for() {
         assert_eq!(picture_url("icon/5991b51486f77447b112d44f").as_deref(), Some("https://assets.tarkov.dev/5991b51486f77447b112d44f-icon.webp"));
         assert_eq!(picture_url("labs_v4/1st/3/0/1").as_deref(), Some("https://assets.tarkov.dev/maps/labs_v4/1st/3/0/1.png"));
-        for bad in ["", "icon/", "icon/../x", "icon/a.b", "icon/a?b", "map/a/b", "other/a", "icon/a\\b"] {
+        assert_eq!(picture_url("large/584149c42459775a77263510").as_deref(), Some("https://assets.tarkov.dev/584149c42459775a77263510-512.webp"));
+        for bad in ["", "large/../x", "icon/", "icon/../x", "icon/a.b", "icon/a?b", "map/a/b", "other/a", "icon/a\\b"] {
             assert_eq!(picture_url(bad), None, "{bad}");
         }
     }
