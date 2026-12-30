@@ -212,7 +212,7 @@ fn cached<T: Clone>(slot: &Cached<T>, every: Duration, make: impl FnOnce() -> T)
     Ok(v)
 }
 
-struct App {
+pub struct App {
     app: AppHandle,
     dir: PathBuf,
     race: Cached<Option<MatchRace>>,
@@ -476,9 +476,27 @@ impl Host for App {
     }
 }
 
-/// Starts listening when a deck was set up on this PC. Otherwise does nothing.
+/// The keys the app's own window has too: the ones that only change what the mini screen shows.
+const IN_WINDOW: &[&str] = &[
+    "/panel/raid", "/panel/quests", "/panel/items", "/panel/kits", "/panel/gunsmith", "/panel/history", "/panel/net", "/panel/sys", "/panel/auto",
+    "/tarkov/map", "/tarkov/map/other", "/tarkov/zoom", "/tarkov/layer", "/tarkov/previous", "/tarkov/next", "/tarkov/wiki",
+];
+
+/// Presses a key from the app's own window. It needs no deck.
+#[tauri::command(async)]
+pub fn deck_press(host: tauri::State<'_, Arc<App>>, key: String) -> Result<Value, String> {
+    if !IN_WINDOW.contains(&key.as_str()) {
+        return Err("No such key.".into());
+    }
+    host.act(&key).unwrap_or_else(|| Err("No such key.".into()))
+}
+
+/// Gets the keys ready, and listens for a deck when one was set up on this PC.
 pub fn start(app: &AppHandle) {
     let dir = crate::app_dir(app);
+    let game = Arc::new(Mutex::new(None));
+    let host = |work| Arc::new(App { app: app.clone(), dir: dir.clone(), race: Mutex::default(), checking: AtomicBool::new(false), work, game: game.clone() });
+    app.manage(host(Vec::new()));
     let Ok(text) = std::fs::read_to_string(dir.join(SETTINGS)) else { return };
     let set: Settings = match serde_json::from_str(&text) {
         Ok(s) => s,
@@ -491,8 +509,7 @@ pub fn start(app: &AppHandle) {
         Ok(l) => l,
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
-    let game = Arc::new(Mutex::new(None));
-    let host = Arc::new(App { app: app.clone(), dir, race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
+    let host = host(set.work);
     std::thread::spawn(move || watch_match(game));
     if set.auto_clip {
         std::thread::spawn(crate::desk::follow_games);

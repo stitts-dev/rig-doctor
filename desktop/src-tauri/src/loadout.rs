@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Piece {
@@ -63,11 +64,18 @@ pub struct Kits {
     pub all: Vec<Kit>,
 }
 
+const KITS: &str = "kits.json";
+
+fn parse_kits(text: &str) -> Result<Vec<Kit>, String> {
+    let all: Vec<Kit> = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("That isn't a list of kits: {e}"))?;
+    if all.is_empty() { Err("That list has no kits in it.".into()) } else { Ok(all) }
+}
+
 /// The player's own list. None when there is no list or it can't be read.
 pub fn kits(dir: &Path) -> Vec<Kit> {
-    let file = dir.join("kits.json");
+    let file = dir.join(KITS);
     if let Ok(text) = std::fs::read_to_string(&file) {
-        match serde_json::from_str::<Vec<Kit>>(text.trim_start_matches('\u{feff}')) {
+        match parse_kits(&text) {
             Ok(own) => return own,
             Err(e) => eprintln!("tarkov: {}: {e}", file.display()),
         }
@@ -139,16 +147,41 @@ pub struct Bench {
     pub at: usize,
 }
 
-/// The guns to build as last worked out. Kept on disk, so they are there when the game isn't.
+/// The guns to build as last worked out, and the player's kits. The guns are kept on disk, so they
+/// are there when the game isn't.
 #[derive(Default)]
-pub struct Store(Mutex<(Vec<Build>, Option<String>)>);
+pub struct Store(Mutex<(Vec<Build>, Option<String>)>, Mutex<Vec<Kit>>);
 
 const KEPT: &str = "gunsmith.json";
 
 impl Store {
     pub fn open(dir: &Path) -> Store {
         let kept = std::fs::read_to_string(dir.join(KEPT)).ok().and_then(|t| serde_json::from_str(&t).ok());
-        Store(Mutex::new((kept.unwrap_or_default(), None)))
+        Store(Mutex::new((kept.unwrap_or_default(), None)), Mutex::new(kits(dir)))
+    }
+
+    pub fn kits(&self) -> Vec<Kit> {
+        self.1.lock().map(|k| k.clone()).unwrap_or_default()
+    }
+
+    /// Reads the player's list again, in case they changed it.
+    pub fn read_kits(&self, dir: &Path) {
+        if let Ok(mut now) = self.1.lock() {
+            *now = kits(dir);
+        }
+    }
+
+    /// Takes a new list from the player, and keeps the one it replaces beside it.
+    fn save_kits(&self, text: &str, dir: &Path) -> Result<(), String> {
+        let new = parse_kits(text)?;
+        let file = dir.join(KITS);
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        if file.exists() {
+            std::fs::copy(&file, dir.join("kits.old.json")).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&file, text).map_err(|e| e.to_string())?;
+        *self.1.lock().map_err(|e| e.to_string())? = new;
+        Ok(())
     }
 
     pub fn put(&self, new: Vec<Build>, dir: &Path) {
@@ -185,6 +218,41 @@ impl Store {
         let b = self.bench();
         b.all.get(b.at).map(|b| b.wiki.clone()).filter(|w| w.starts_with(WIKI))
     }
+}
+
+/// What the app's own window shows of all this.
+#[derive(Serialize)]
+pub struct Loadout {
+    /// False where Tarkov isn't followed: every OS but Windows.
+    supported: bool,
+    /// Whether the game runs. Without it there is no map to pick a kit for.
+    playing: bool,
+    raid: bool,
+    kits: Kits,
+    bench: Bench,
+    /// The page on the mini screen, or None when there is no such display.
+    mini: Option<crate::panel::Page>,
+}
+
+#[tauri::command(async)]
+pub fn loadout_read(app: AppHandle, store: State<'_, Arc<Store>>) -> Loadout {
+    let now = app.try_state::<Arc<crate::tarkov::Watch>>().and_then(|w| w.now());
+    let panel = app.try_state::<Arc<crate::panel::Panel>>();
+    Loadout {
+        supported: cfg!(windows),
+        playing: now.is_some(),
+        raid: now.as_ref().is_some_and(|t| t.raid.is_some()),
+        // While the game starts, its quests haven't been read and it has no kits yet.
+        kits: now.map(|t| t.kits).filter(|k| !k.all.is_empty()).unwrap_or_else(|| Kits { map: None, pick: 0, all: store.kits() }),
+        bench: store.bench(),
+        mini: panel.filter(|p| p.active.load(std::sync::atomic::Ordering::Relaxed)).and_then(|p| p.shown.lock().ok().map(|s| *s)),
+    }
+}
+
+/// Takes the text of a kits file the player picked.
+#[tauri::command(async)]
+pub fn loadout_kits(app: AppHandle, store: State<'_, Arc<Store>>, text: String) -> Result<(), String> {
+    store.save_kits(&text, &crate::app_dir(&app).join("tarkov"))
 }
 
 const KINDS: &[(&str, &str)] = &[("550aa4cd4bdc2dd8348b456c", "Any suppressor"), ("55818b164bdc2ddc698b456c", "Any tactical device"), ("55818af64bdc2d5b648b4570", "Any foregrip")];
@@ -317,6 +385,13 @@ mod tests {
         assert_eq!(kits(&dir).iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
         std::fs::write(dir.join("kits.json"), "[{").unwrap();
         assert!(kits(&dir).is_empty(), "one that can't be read is left alone");
+        let s = Store::open(&dir);
+        assert!(s.save_kits("[]", &dir).is_err() && s.save_kits("{", &dir).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("kits.json")).unwrap(), "[{", "a bad list replaces nothing");
+        let new = serde_json::to_string(&some_kits()).unwrap();
+        s.save_kits(&new, &dir).unwrap();
+        assert_eq!((s.kits().len(), kits(&dir).len()), (3, 3));
+        assert_eq!(std::fs::read_to_string(dir.join("kits.old.json")).unwrap(), "[{", "the old one is kept");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

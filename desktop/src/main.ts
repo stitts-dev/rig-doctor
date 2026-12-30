@@ -15,6 +15,7 @@ import { RouteGlobe, type ArcDatum, type LabelWant, type LanePulse, type NodeKin
 import { estimateLegMs, fitsNeighbours, haversineKm, isPrivateIp, placeFromRdns, plausibleForRtt, REALISTIC, type Anchor } from "./geo";
 import { biggestJump, floorRtts, town, netChain, networkOf, pathKey, samePath, segments, viaCities, type Segment } from "./route";
 import { DEFAULT_PEAK, planSchedule, RELAY_WORTH_MS, summarize, verdict, type PeakPath, type PeakPoint, type PeakSummary } from "./peak";
+import { type LoadoutUi, mountLoadout } from "./loadout";
 import { stampsOf, type Passport } from "./passport";
 import { cardText, cellValue, layout, lit, netName, type GainCell, type GainMap } from "./gainmap";
 import { countryCentres } from "./regions";
@@ -152,8 +153,11 @@ function spin(): boolean {
   return on;
 }
 
+/** The Tarkov view, once it is known whether this PC has one. */
+let loadoutUi: LoadoutUi | null = null;
+
 /** The views that draw their own picture on the globe or shrink it. */
-const OWN_VIEWS = ["race-open", "passport-open", "gainmap-open", "proof-open", "peak-open"];
+const OWN_VIEWS = ["race-open", "passport-open", "gainmap-open", "proof-open", "peak-open", "tarkov-open"];
 
 async function mountLiveWorld(): Promise<void> {
   const wallpaper = mountWallpaperMode(api, document.getElementById("wallpaperMode")!, () => world?.refill());
@@ -1758,6 +1762,7 @@ function fitPeak(): void {
 }
 
 function togglePeak(open = !state.peak.open): void {
+  if (open) loadoutUi?.toggle(false);
   if (open && state.gainMap.open) toggleGainMap(false);
   if (open && state.proof.open) toggleProof(false);
   if (open && state.race.open) toggleRace(false);
@@ -2176,6 +2181,7 @@ function renderProofStrip(r: RelayComparison): void {
 }
 
 function toggleProof(open = !state.proof.open): void {
+  if (open) loadoutUi?.toggle(false);
   if (open && state.gainMap.open) toggleGainMap(false);
   if (open && state.peak.open) togglePeak(false);
   if (open && state.race.open) toggleRace(false);
@@ -2512,7 +2518,7 @@ async function pollLive(): Promise<void> {
   renderStatusCard();
   if (live && !state.race.opened.has(live.id)) {
     state.race.opened.add(live.id);
-    if (!state.race.open && !state.proof.open && !state.peak.open && !state.passport.open && !state.gainMap.open) return toggleRace(true);
+    if (!state.race.open && !state.proof.open && !state.peak.open && !state.passport.open && !state.gainMap.open && !loadoutUi?.open) return toggleRace(true);
   }
   if (!changed || !state.race.open) return;
   renderRaceKey();
@@ -2596,6 +2602,7 @@ function fitPassport(): void {
 }
 
 function togglePassport(open = !state.passport.open): void {
+  if (open) loadoutUi?.toggle(false);
   if (open && state.gainMap.open) toggleGainMap(false);
   if (open && state.proof.open) toggleProof(false);
   if (open && state.peak.open) togglePeak(false);
@@ -2685,6 +2692,7 @@ function fitGainMap(): void {
 }
 
 function toggleGainMap(open = !state.gainMap.open): void {
+  if (open) loadoutUi?.toggle(false);
   if (open && state.proof.open) toggleProof(false);
   if (open && state.peak.open) togglePeak(false);
   if (open && state.race.open) toggleRace(false);
@@ -2708,6 +2716,7 @@ function fitRace(): void {
 }
 
 function toggleRace(open = !state.race.open): void {
+  if (open) loadoutUi?.toggle(false);
   if (open && state.proof.open) toggleProof(false);
   if (open && state.peak.open) togglePeak(false);
   if (open && state.passport.open) togglePassport(false);
@@ -2897,6 +2906,13 @@ async function boot(): Promise<void> {
   // billing there is no refund to decide, so the card stays out of the Relay section.
   billingUi = mountBilling(api, document.getElementById("billing")!, { monthCard });
   mountMiniScreen(api, document.getElementById("miniScreen")!);
+  loadoutUi = mountLoadout(api, $<HTMLButtonElement>("viewTarkov"), $("tarkov"), () => {
+    if (state.proof.open) toggleProof(false);
+    if (state.peak.open) togglePeak(false);
+    if (state.race.open) toggleRace(false);
+    if (state.passport.open) togglePassport(false);
+    if (state.gainMap.open) toggleGainMap(false);
+  });
   await mountLiveWorld();
   mountUpdate(api, document.getElementById("update")!);
   mountTitlebar(document.getElementById("top")!, document.getElementById("winControls")!);

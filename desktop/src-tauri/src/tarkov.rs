@@ -1377,7 +1377,6 @@ fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: im
     // The page let go when the last raid ended, to bring back if that was only a change of map.
     let mut held: Option<Page> = None;
     let mut raiding = false;
-    let mut own = loadout::kits(dir);
     let shots = position::folder();
     let mut output = Output::default();
     // When the raid that is on began.
@@ -1394,7 +1393,7 @@ fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: im
                 let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
-                own = loadout::kits(dir);
+                store.read_kits(dir);
                 (output, began, first) = (Output::default(), None, false);
             }
             std::thread::sleep(IDLE_EVERY);
@@ -1433,7 +1432,7 @@ fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: im
             let on = book.map_or_else(Vec::new, |b| b.active(changes));
             // Between raids, the kit for the raid to play next.
             let map = log.raid.as_ref().map(|r| &r.map).or_else(|| Some(&needs.as_ref()?.plan.first()?.map));
-            let kits = book.map(|b| loadout::choose(own.clone(), b, &on, map.map(String::as_str))).unwrap_or_default();
+            let kits = book.map(|b| loadout::choose(store.kits(), b, &on, map.map(String::as_str))).unwrap_or_default();
             if let Some(b) = book {
                 store.put(loadout::builds(b, &on, &b.finished(changes)), dir);
             }

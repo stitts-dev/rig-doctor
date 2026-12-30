@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type Chat, renderChat } from "./chat";
 import { type Coach, coachHas, renderCoach } from "./coach";
+import type { Build, Kit, Piece } from "./loadout";
 import { floorAt, floorName, floorPicture, heading, icon, large, photo, place, shape } from "./tarkov-map";
 
 interface Line {
@@ -31,35 +32,6 @@ interface InGame {
   jitter_ms: number | null;
   loss_pct: number;
   history: number[];
-}
-interface Piece {
-  id: string;
-  name: string;
-  count: number;
-}
-interface Kit {
-  name: string;
-  role: string;
-  how: string;
-  cost: number | null;
-  maps: string[];
-  gun: { id: string; name: string; picture: string | null };
-  ammo: Piece;
-  gear: Piece[];
-  /** The active quests its gun counts for on the map. */
-  quests: string[];
-}
-/** A gun a quest wants built (src-tauri/src/loadout.rs). */
-interface Build {
-  quest: string;
-  gun: string;
-  picture: string;
-  active: boolean;
-  level: number;
-  specs: [string, string][];
-  parts: Piece[];
-  /** Kinds of part where any one will do. */
-  any: string[];
 }
 interface Tarkov {
   raid: { map: string; minutes: number | null; server: string | null; scav: boolean; since: string | null } | null;
