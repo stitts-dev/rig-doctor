@@ -129,6 +129,8 @@ enum Quest {
 enum Event {
     /// Which character is being played: "Regular", "PvpSeason" or "Pve".
     Mode(String),
+    /// A new character was made in place of the one being played, as after a reset.
+    Made,
     /// A profile was picked, which also happens on the way back from a raid.
     Profile(String),
     /// The map being loaded, by its file. The only word on the map when the raid has no server.
@@ -178,6 +180,10 @@ pub(crate) fn stamp(line: &str) -> Option<&str> {
 }
 
 fn event_in(line: &str) -> Option<Event> {
+    // The game's calls to its servers. Only the answer says the character is there.
+    if line.contains("|backend|") {
+        return (line.contains("<--- Response") && line.contains("/client/game/profile/create")).then_some(Event::Made);
+    }
     if let Some(mode) = after(line, "Session mode:", &[' ', '\r']) {
         return Some(Event::Mode(mode.into()));
     }
@@ -272,7 +278,7 @@ fn events_in(text: &str) -> Vec<(String, Event)> {
 fn events_of(folder: &Path) -> Vec<(String, Event)> {
     let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
     let mut files: Vec<PathBuf> = dir.flatten().map(|f| f.path()).collect();
-    files.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| ["application", "push-notifications", "network-connection"].iter().any(|k| n.contains(&format!(" {k}_")))));
+    files.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| ["application", "backend", "push-notifications", "network-connection"].iter().any(|k| n.contains(&format!(" {k}_")))));
     files.sort();
     let mut all: Vec<_> = files.iter().filter_map(|p| std::fs::read(p).ok()).flat_map(|b| events_in(&String::from_utf8_lossy(&b))).collect();
     all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -413,6 +419,12 @@ impl Log {
             Event::Mode(m) => {
                 self.modes.push((at.into(), m.clone()));
                 (self.mode, self.pmc) = (m, None);
+            }
+            Event::Made => {
+                // Its profile id stays the same, so this is the only word on a reset.
+                self.quests.remove(&self.mode);
+                self.sold.retain(|(_, mode, _)| *mode != self.mode);
+                self.insurance.retain(|(_, mode, _)| *mode != self.mode);
             }
             Event::Profile(p) => {
                 self.pmc.get_or_insert(p);
@@ -637,7 +649,8 @@ impl Book {
             let known = self.tasks.get(id);
             let again = *change == Quest::Started && now.get(id.as_str()).is_some_and(|(_, was)| *was == Quest::Finished);
             if again && known.is_some_and(|t| t["restartable"] != true) {
-                // Nothing finished starts again on the same character: it was reset.
+                // Nothing finished starts again on the same character: it was reset, in a run whose
+                // log of that is gone.
                 now.clear();
             }
             now.insert(id, (i, *change));
@@ -1943,6 +1956,44 @@ mod tests {
     fn each_character_has_its_own_quests() {
         let l = log(&(line("10:00:00", "Session mode: Regular") + &message("10:00:01", 10, "q1") + &line("11:00:00", "Session mode: PvpSeason") + &message("11:00:01", 10, "q2")));
         assert_eq!((l.quests["Regular"].len(), l.quests["PvpSeason"][0].0.as_str()), (1, "q2"));
+    }
+
+    /// The game's answer when a character has been made.
+    fn made(time: &str) -> String {
+        format!("2026-12-08 {time}.000|1.4|Info|backend|<--- Response HTTPS, id [45]: URL: https://gw.example/client/game/profile/create, DownloadSeconds: 2.583, responseText: \n")
+    }
+
+    #[test]
+    fn a_new_character_starts_with_nothing_from_the_old_one() {
+        let sale = |time: &str| letter(time, 4, r#""systemData":{"soldItem":"i1","itemCount":1},"items":{"data":[]}"#);
+        let back = |time: &str| letter(time, 8, r#""systemData":{"location":"Woods"},"items":{"data":[{"slotId":"main"}]}"#);
+        let old = |mode, h| line(&format!("{h}:00:00"), &format!("Session mode: {mode}")) + &message(&format!("{h}:00:01"), 10, "q1") + &sale(&format!("{h}:00:02")) + &back(&format!("{h}:00:03"));
+        let before = old("Regular", "10") + &old("PvpSeason", "11");
+        let l = log(&(before.clone() + &made("12:00:00")));
+        assert_eq!(l.quests.keys().collect::<Vec<_>>(), ["Regular"], "only the character that was made again");
+        assert_eq!((l.sold.len(), l.insurance.len()), (1, 1));
+        assert_eq!((l.sold[0].1.as_str(), l.insurance[0].1.as_str()), ("Regular", "Regular"));
+        let l = log(&(before.clone() + &made("12:00:00") + &message("12:05:00", 10, "q3")));
+        assert_eq!(l.quests["PvpSeason"].iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["q3"]);
+        // Asking for one, or for its name, makes none.
+        for not in [made("12:00:00").replace("<--- Response", "---> Request"), made("12:00:00").replace("create", "nickname/validate")] {
+            assert_eq!(log(&(before.clone() + &not)).quests["PvpSeason"].len(), 1, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_new_character_is_read_from_its_own_file() {
+        let dir = std::env::temp_dir().join(format!("rd-tarkov-made-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |kind: &str, text: String| std::fs::write(dir.join(format!("log_1 {kind}_000.log")), text).unwrap();
+        put("application", line("10:00:00", "Session mode: PvpSeason"));
+        put("push-notifications", message("10:00:01", 10, "q1") + &message("12:05:00", 10, "q3"));
+        // Nothing else in that file is taken for an event.
+        put("backend", line("09:00:00", "Session mode: Regular").replace("application", "backend") + &made("12:00:00"));
+        let mut l = Log::default();
+        l.run(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((l.mode.as_str(), l.quests["PvpSeason"].len(), l.quests["PvpSeason"][0].0.as_str()), ("PvpSeason", 1, "q3"));
     }
 
     #[test]

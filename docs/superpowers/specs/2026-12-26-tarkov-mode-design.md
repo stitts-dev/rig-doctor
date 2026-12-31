@@ -56,7 +56,8 @@ While Tarkov runs:
 - No quest, profile or name is in any request. The quest data is fetched whole. Icons and maps are fetched one by one when first shown, so the site could infer which items and maps this PC looks at. No IP address, login token, message text or other player's name is kept or passed on.
 - A marker counts for the character that was on, and only since its quest last started. One that two active goals could have wanted counts for neither, and goals to do in one raid are never taken as done.
 - A quest the public list doesn't know is left out.
-- A finished quest starting again means the character was reset, so everything before it for that character is dropped. **[call]**
+- The game making a new character (`/client/game/profile/create` answered, in the `backend` log) means the character was reset, so its quests, sales and insurance from before that are dropped. The profile id stays the same. History keeps its raids. Only that call's address is looked for in that log, and nothing in it is kept.
+- A finished quest starting again means the same, for when that log is gone. **[call]**
 - A quest whose follow-up has started is finished, even when the log missed it. **[call]**
 
 ## Limits
