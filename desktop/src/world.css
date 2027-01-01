@@ -46,6 +46,40 @@ body.in .wp-region, body.in .wp-sat, body.in .float-tooltip-kap { opacity: 0 !im
 .hv-quiet { border-color: transparent; color: var(--ink-2); }
 @media (max-width: 900px) { .hv-body { grid-template-columns: minmax(0, 1fr); } }
 
+/* The camera card (src/home-cameras.ts). Beside the agents and above the devices where there is room. */
+.hv-body.cams { align-content: start; }
+@media (min-width: 901px) {
+  .hv-body.cams:not(.one) { grid-template-rows: auto 1fr; }
+  .cams:not(.one) .hv-agents { grid-area: 1 / 1 / span 2; }
+  .cams:not(.one) .hvc { grid-area: 1 / 2; }
+  .cams:not(.one) .hv-devices { grid-area: 2 / 2; }
+}
+.hvc { container-type: inline-size; min-width: 0; }
+.hvc p { margin: 0; }
+.hvc-say { color: var(--ink-2); }
+.hvc-out, .hvc-trouble { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.hvc-out .hv-none { flex: 1 1 260px; }
+.hvc-trouble { padding: 6px 0 12px; }
+.hvc-trouble .hvc-say { flex: 1 1 240px; color: var(--ink); }
+.hvc-systems { display: flex; flex-direction: column; gap: 20px; }
+.hvc-system { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; border-top: 1px solid var(--line); }
+.hvc-system .hvc-say { flex: 1 1 240px; color: var(--ink); }
+.hvc-system .hv-what b { font-size: 15px; }
+.hv .hvc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
+@container (max-width: 520px) { .hv .hvc-grid { grid-template-columns: minmax(0, 1fr); } }
+.hvc-tile { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--line-2); border-radius: 4px; }
+.hvc-tile.watching { grid-column: 1 / -1; }
+.hvc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.hvc-tile.watching .hvc-head { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.hvc-view { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000000; }
+.hvc-view img, .hvc-view video { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* As wide as the card, but never so tall that the name and Stop leave the window with it. */
+.hvc-tile.watching .hvc-view { max-height: max(160px, calc(100vh - 340px)); }
+.hvc-view .hvc-wait { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px; background: rgba(0, 0, 0, 0.8); text-align: center; }
+.hvc-note { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.hvc-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+.hvc-foot .hv-pick { align-items: center; justify-content: flex-end; }
+
 /* The box a device's name is typed in (naming.html). */
 .nb { box-sizing: border-box; height: 100vh; padding: 16px; display: flex; flex-direction: column; gap: 10px; color: var(--ink); font: 14px var(--sans); }
 .nb input[type="text"] { box-sizing: border-box; width: 100%; height: 40px; padding: 0 10px; background: #000000; border: 1px solid #6a6a6a; border-radius: 4px; color: var(--ink); font: 15px var(--sans); }

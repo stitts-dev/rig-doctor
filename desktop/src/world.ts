@@ -37,7 +37,7 @@ const ORBITS_MS = 6 * 3600_000;
 /** The menu lights up while the pointer is this close to its corner, in px. */
 const MENU_NEAR = 420;
 
-/** The menu's switches, in order. "route" is drawn by the globe itself, "models" is how the satellites are drawn, orbits, moon and launches are space.ts's, and the last three belong to the home view; the rest are globe-extras layers. */
+/** The menu's switches, in order. "route" is drawn by the globe itself, "models" is how the satellites are drawn, orbits, moon and launches are space.ts's, and the last group belongs to the home view; the rest are globe-extras layers. */
 const isLayer = (s: Switch): s is Layer => (LAYERS as readonly string[]).includes(s);
 const isSpace = (s: Switch): s is SpaceLayer => (SPACE_LAYERS as readonly string[]).includes(s);
 /** How often the launch schedule is asked for. The backend keeps it an hour. */
@@ -57,6 +57,7 @@ const LAYER_NAMES: Record<Switch, string> = {
   regions: "Region glow",
   agents: "Agents",
   devices: "Devices",
+  cameras: "Cameras",
   said: "What agents said",
 };
 /** The switches as the menu shows them. The last group is the home view's, and the only one shown there. */
@@ -64,7 +65,7 @@ const GROUPS: [string, Switch[]][] = [
   ["Traffic", ["towers", "route", "history", "beacons", "cables"]],
   ["Map", ["daylight", "regions"]],
   ["Space", ["satellites", "models", "orbits", "moon", "launches"]],
-  ["Home", ["agents", "devices", "said"]],
+  ["Home", ["agents", "devices", "cameras", "said"]],
 ];
 const SWITCHES: Switch[] = GROUPS.flatMap(([, list]) => list);
 
@@ -252,6 +253,10 @@ export function mountWorld(o: WorldOptions): World {
       devicesAt = 0;
       return refreshHome();
     },
+    onExtras: () => {
+      drawHome();
+      fillMenu();
+    },
   });
   o.homeEl.inert = true;
   const toWorld = navButton("World", leaveHome);
@@ -275,6 +280,11 @@ export function mountWorld(o: WorldOptions): World {
     count.textContent = `${waiting} waiting`;
     toHome.replaceChildren("Home", ...(waiting ? [count] : []));
     view.update(agents, devices, { agents: prefs.agents, devices: prefs.devices, said: prefs.said });
+    showCameras();
+  }
+
+  function showCameras(): void {
+    view.setCameras(inside && active, prefs.cameras);
   }
 
   /** Reads the sessions, and the devices when they are due. A list that can't be read keeps its last value. */
@@ -299,6 +309,7 @@ export function mountWorld(o: WorldOptions): World {
     globe.setPaused(!active || inside);
     extras.setActive(active && !inside);
     space.setActive(active && !inside);
+    showCameras();
   }
 
   function enterHome(): void {
@@ -408,7 +419,7 @@ export function mountWorld(o: WorldOptions): World {
       on == null ? `<button type="button" ${attr}>${text}</button>` : `<button type="button" role="switch" aria-checked="${on}" ${attr}><span class="box"></span>${text}</button>`;
     const focused = panel.contains(document.activeElement) ? ["data-group", "data-layer"].map((a) => [a, document.activeElement!.getAttribute(a)]).find(([, v]) => v) : null;
     const groups = GROUPS.filter(([name]) => (name === "Home") === inside).map(([name, list]) => {
-      const rows = list.map((l) => row(`data-layer="${l}"`, app && l === "route" ? `${LAYER_NAMES[l]} (wallpaper)` : LAYER_NAMES[l], prefs[l])).join("");
+      const rows = list.filter((l) => l !== "cameras" || view.cameras.has).map((l) => row(`data-layer="${l}"`, app && l === "route" ? `${LAYER_NAMES[l]} (wallpaper)` : LAYER_NAMES[l], prefs[l])).join("");
       if (inside) return `<div class="k">Show</div><div class="wp-layers">${rows}</div>`;
       const open = group === name;
       return `<button type="button" class="wp-group" data-group="${name}" aria-expanded="${open}">${name}<span class="more">${list.filter((l) => prefs[l]).length} of ${list.length}</span></button><div class="wp-layers"${open ? "" : " hidden"}>${rows}</div>`;
@@ -470,6 +481,7 @@ export function mountWorld(o: WorldOptions): World {
     devicesAt = 0;
     if (active) void refreshHome();
   });
+  o.on("home-cameras-changed", () => view.cameras.changed());
   // Only the app's window has a keyboard.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || document.body.classList.contains("aside")) return;
