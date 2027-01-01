@@ -27,6 +27,7 @@ pub mod helper_proto;
 pub mod home;
 pub mod matches;
 pub mod launchd;
+pub mod loadout;
 pub mod passport;
 #[cfg(unix)]
 pub mod mac_helper;
@@ -922,6 +923,9 @@ pub fn run() {
             route_auto::route_check,
             route_auto::match_race,
             panel::panel_snapshot,
+            loadout::loadout_read,
+            loadout::loadout_kits,
+            deck::deck_press,
             tarkov::tarkov_picture,
             coach::league_picture,
             panel::panel_status,

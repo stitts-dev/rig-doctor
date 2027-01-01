@@ -175,6 +175,18 @@ export async function icon(id: string): Promise<string> {
   return urls.get(name)!;
 }
 
+/** An item's larger picture, or its icon where there is none. */
+export async function large(id: string): Promise<string> {
+  const name = `large/${id}`;
+  try {
+    const blob = await picture(name, "image/webp");
+    if (!urls.has(name)) urls.set(name, URL.createObjectURL(blob));
+    return urls.get(name)!;
+  } catch {
+    return icon(id);
+  }
+}
+
 /** The drawing with one floor on it, over a faint ground. Shown as an image, so nothing in it can run. */
 async function drawn(g: Geometry, floor: string): Promise<Blob> {
   const text = await (await picture(`map/${g.file}`, "image/svg+xml")).text();

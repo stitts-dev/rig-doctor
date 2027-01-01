@@ -24,6 +24,15 @@
     undo: ["exit", "Extracts", "/tarkov/layer", "/tarkov/wiki"],
   };
 
+  /**
+   * Between raids, with another page than the map up, Zoom and Extracts would have nothing to act on.
+   * There they bring up what to take and what to build. Map gives them back.
+   */
+  const LOBBY = {
+    split: ["vest", "Kits", "/panel/kits"],
+    undo: ["wrench", "Gunsmith", "/panel/gunsmith", "/tarkov/wiki"],
+  };
+
   /** What they become in League while Voxren's coach answers. */
   const COACH = {
     work: ["views", "View", "/coach/view"],
@@ -36,13 +45,23 @@
   };
 
   /** The key that brings up each page. */
-  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe", call: "match", plan: "work", matchup: "work", chat: "undo" };
+  const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe", kits: "globe", gunsmith: "match", call: "match", plan: "work", matchup: "work", chat: "undo" };
 
   /** Maps with one drawing, where there is no next floor (../../src/tarkov-map.ts). */
   const ONE_FLOOR = ["Lighthouse", "Terminal", "Woods"];
 
   /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
   const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
+
+  /** Whether Kits and Gunsmith have keys of their own now. */
+  const inLobby = (state) => steering(state) && !state.tarkov.raid && state.panel?.page !== "map";
+
+  /** Where they don't: in a raid a second press of Items brings up the kits, and tabbed out one of Match the guns to build. */
+  const toKits = (state) => state.panel?.page === "items" && !!state.tarkov.raid && !!state.tarkov.kits;
+  const toBuilds = (state) => state.panel?.page === "quests" && !steering(state) && !state.tarkov.raid && !!state.tarkov.builds;
+
+  /** The key that brings up the page on the mini screen. */
+  const keyOf = (state) => (inLobby(state) && { kits: "split", gunsmith: "undo" }[state.panel?.page]) || KEY_OF[state?.panel?.page];
 
   /** Whether those keys are the coach's now. */
   const coaching = (state) => !!state?.coach?.front;
@@ -72,15 +91,17 @@
    */
   function face(kind, state, local = {}) {
     if (state?.tarkov && state.panel?.scene !== "game") {
-      if (kind === "match") return raidFace(state.tarkov);
+      if (kind === "match") return toBuilds(state) && !state.tarkov.found ? key("wrench", "Gunsmith") : raidFace(state.tarkov);
       if (kind === "route") return serverFace(state.tarkov);
     }
+    if (inLobby(state) && LOBBY[kind]) return key(LOBBY[kind][0], LOBBY[kind][1], { off: !(kind === "split" ? state.tarkov.kits : state.tarkov.builds) });
     if (steering(state)) {
       const onMap = state.panel?.page === "map";
       // On the map a press switches to the other of the two. From another page it brings the map up as it was left.
       if (kind === "undo") return !!state.tarkov.quests === onMap ? key("exit", "Extracts") : key("book", "Quests");
       if (kind === "work" && onMap && !ONE_FLOOR.includes(state.tarkov.map)) return key("floors", "Next floor");
       if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
+      if (kind === "globe" && toKits(state)) return key("vest", "Kits");
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
     if (coaching(state)) {
@@ -162,7 +183,7 @@
    */
   function shown(kind, state, local) {
     const f = face(kind, state, local);
-    const mine = KEY_OF[state?.panel?.page] === kind && (steering(state) || coaching(state) || (kind !== "work" && kind !== "globe"));
+    const mine = keyOf(state) === kind && (steering(state) || coaching(state) || (kind !== "work" && kind !== "globe")) && (state.panel.page !== "gunsmith" || !!state.tarkov);
     const afk = state?.panel?.scene === "afk";
     return { ...f, off: !!f.off || (afk && !f.alert), on: mine && !afk };
   }
@@ -176,10 +197,12 @@
   /** The request a press makes, or null. */
   function action(kind, heldMs, state) {
     if (state?.tarkov && state.panel?.scene !== "game") {
-      if (kind === "match") return "/panel/quests";
+      if (kind === "match") return toBuilds(state) && !state.tarkov.found ? "/panel/gunsmith" : "/panel/quests";
       if (kind === "route") return state.tarkov.raid ? "/panel/raid" : "/panel/history";
     }
+    if (inLobby(state) && LOBBY[kind]) return (heldMs >= HOLD_MS && LOBBY[kind][3]) || LOBBY[kind][2];
     if (steering(state)) {
+      if (kind === "globe" && heldMs < HOLD_MS && toKits(state) && !state.tarkov.news) return "/panel/kits";
       if (TARKOV[kind]) return (heldMs >= HOLD_MS && TARKOV[kind][3]) || TARKOV[kind][2];
     }
     if (coaching(state)) {

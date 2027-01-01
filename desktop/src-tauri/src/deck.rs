@@ -212,7 +212,7 @@ fn cached<T: Clone>(slot: &Cached<T>, every: Duration, make: impl FnOnce() -> T)
     Ok(v)
 }
 
-struct App {
+pub struct App {
     app: AppHandle,
     dir: PathBuf,
     race: Cached<Option<MatchRace>>,
@@ -255,7 +255,12 @@ impl App {
         let panel = self.app.state::<Arc<Panel>>();
         let held = crate::panel::read(&panel)?.hold;
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
-        let page = self.app.state::<Arc<crate::tarkov::Watch>>().press(key, held.unwrap_or(shown))?;
+        let on = held.unwrap_or(shown);
+        if let (Page::Gunsmith, Key::Next | Key::Previous) = (on, key) {
+            self.store().step(if key == Key::Next { 1 } else { -1 });
+            return self.hold(|_| Ok(Some(on)));
+        }
+        let page = self.app.state::<Arc<crate::tarkov::Watch>>().press(key, on)?;
         self.hold(|_| Ok(Some(page)))
     }
 
@@ -274,11 +279,22 @@ impl App {
         self.hold_tarkov(Page::Items)
     }
 
-    /// Opens the picked quest's wiki page in the browser.
+    fn store(&self) -> Arc<crate::loadout::Store> {
+        self.app.state::<Arc<crate::loadout::Store>>().inner().clone()
+    }
+
+    /// Whether there are guns to build, and no raid on to keep the player from it.
+    fn building(&self) -> bool {
+        !self.tarkov().is_some_and(|t| t.raid.is_some()) && self.store().any()
+    }
+
+    /// Opens the picked quest's wiki page in the browser, or that of the build on screen.
     fn wiki(&self) -> Result<Value, String> {
         use tauri_plugin_opener::OpenerExt;
         let now = self.tarkov().ok_or("Tarkov isn't running.")?;
-        let page = now.wiki().ok_or("Pick a quest first.")?;
+        let shown = *self.app.state::<Arc<Panel>>().shown.lock().map_err(|e| e.to_string())?;
+        let page = if shown == Page::Gunsmith { self.store().wiki() } else { now.wiki().map(String::from) };
+        let page = page.ok_or("Pick a quest first.")?;
         self.app.opener().open_url(page, None::<&str>).map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true }))
     }
@@ -374,7 +390,8 @@ impl Host for App {
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
-        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "map": t.view.map, "quests": t.view.quests, "found": t.found, "news": t.news.fresh })));
+        let building = self.building();
+        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "map": t.view.map, "quests": t.view.quests, "found": t.found, "builds": building, "kits": !t.kits.all.is_empty(), "news": t.news.fresh })));
         state["chat"] = json!({ "busy": snap.chat.busy, "any": snap.chat.any(), "ready": snap.chat.ready() });
         state["coach"] = json!(self.app.state::<Arc<crate::coach::Watch>>().now().map(|c| json!({ "front": snap.league && snap.mode == "game", "on": c.on, "any": c.home.is_some(), "fresh": c.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
@@ -397,6 +414,9 @@ impl Host for App {
             "/panel/quests" => self.hold_tarkov(Page::Quests),
             "/panel/items" => self.items(false),
             "/tarkov/items/clear" => self.items(true),
+            "/panel/kits" => self.hold_tarkov(Page::Kits),
+            "/panel/gunsmith" if !self.building() => Err("No gun to build.".into()),
+            "/panel/gunsmith" => self.hold(|_| Ok(Some(Page::Gunsmith))),
             "/panel/history" => self.hold_tarkov(Page::History),
             "/tarkov/map" => self.steer(Key::Map),
             "/tarkov/map/other" => self.steer(Key::OtherMap),
@@ -423,12 +443,12 @@ impl Host for App {
             "/panel/next" => self.hold(|p| {
                 let held = crate::panel::read(p)?.hold;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(held.unwrap_or(shown).next(self.tarkov().is_some(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
+                Ok(Some(held.unwrap_or(shown).next(self.tarkov().is_some(), self.building(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
             }),
             "/panel/previous" => self.hold(|p| {
                 let held = crate::panel::read(p)?.hold;
                 let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(held.unwrap_or(shown).previous(self.tarkov().is_some(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
+                Ok(Some(held.unwrap_or(shown).previous(self.tarkov().is_some(), self.building(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
             }),
             "/panel/auto" => {
                 self.app.state::<Arc<crate::coach::Watch>>().auto();
@@ -451,9 +471,27 @@ impl Host for App {
     }
 }
 
-/// Starts listening when a deck was set up on this PC. Otherwise does nothing.
+/// The keys the app's own window has too: the ones that only change what the mini screen shows.
+const IN_WINDOW: &[&str] = &[
+    "/panel/raid", "/panel/quests", "/panel/items", "/panel/kits", "/panel/gunsmith", "/panel/history", "/panel/net", "/panel/sys", "/panel/auto",
+    "/tarkov/map", "/tarkov/map/other", "/tarkov/zoom", "/tarkov/layer", "/tarkov/previous", "/tarkov/next", "/tarkov/wiki",
+];
+
+/// Presses a key from the app's own window. It needs no deck.
+#[tauri::command(async)]
+pub fn deck_press(host: tauri::State<'_, Arc<App>>, key: String) -> Result<Value, String> {
+    if !IN_WINDOW.contains(&key.as_str()) {
+        return Err("No such key.".into());
+    }
+    host.act(&key).unwrap_or_else(|| Err("No such key.".into()))
+}
+
+/// Gets the keys ready, and listens for a deck when one was set up on this PC.
 pub fn start(app: &AppHandle) {
     let dir = crate::app_dir(app);
+    let game = Arc::new(Mutex::new(None));
+    let host = |work| Arc::new(App { app: app.clone(), dir: dir.clone(), race: Mutex::default(), checking: AtomicBool::new(false), work, game: game.clone() });
+    app.manage(host(Vec::new()));
     let Ok(text) = std::fs::read_to_string(dir.join(SETTINGS)) else { return };
     let set: Settings = match serde_json::from_str(&text) {
         Ok(s) => s,
@@ -466,8 +504,7 @@ pub fn start(app: &AppHandle) {
         Ok(l) => l,
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
-    let game = Arc::new(Mutex::new(None));
-    let host = Arc::new(App { app: app.clone(), dir, race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
+    let host = host(set.work);
     std::thread::spawn(move || watch_match(game));
     if set.auto_clip {
         std::thread::spawn(crate::desk::follow_games);

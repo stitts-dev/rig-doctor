@@ -9,7 +9,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type Chat, renderChat } from "./chat";
 import { type Coach, coachHas, renderCoach } from "./coach";
-import { floorAt, floorName, floorPicture, heading, icon, photo, place, shape } from "./tarkov-map";
+import type { Build, Kit, Piece } from "./loadout";
+import { floorAt, floorName, floorPicture, heading, icon, large, photo, place, shape } from "./tarkov-map";
 
 interface Line {
   target: string;
@@ -61,7 +62,9 @@ interface Tarkov {
     last: { map: string; server: string; scav: boolean; at: string; seconds: number | null; ping: number | null }[];
   };
   /** What the deck's keys have picked. Floor and zoom only count up, and wrap here. */
-  view: { map: string | null; quest: string | null; floor: number; zoom: number; quests: boolean };
+  view: { map: string | null; quest: string | null; floor: number; zoom: number; quests: boolean; kit: string | null };
+  /** The player's kits, and the one to take on the map being played, or the one to play next. */
+  kits: { map: string | null; pick: number; all: Kit[] };
   /** The ways out of the raid that is on. One the public data lacks has no place. */
   ways: { name: string; who: string; x: number | null; z: number | null; closed: boolean; needs: string | null }[];
   /** Whether they are the game's own list, and not every one there could be. */
@@ -113,6 +116,8 @@ interface Snapshot {
   /** The chart Claude picked. Its numbers were worked out by the app (src-tauri/src/visual.rs). */
   visual: { busy: boolean; chart: Chart | null; error: string | null };
   power: [number, number | null, number | null][] | null;
+  /** The guns to build, only while their page is up. Kept for when the game is closed. */
+  gunsmith: { all: Build[]; at: number } | null;
   /** The page a deck key is holding, or null while the scene picks it. */
   hold: Page | null;
   /** What is going on: see `Scene` in src-tauri/src/panel.rs. The deck goes by it too. */
@@ -120,10 +125,10 @@ interface Snapshot {
   age_ms: number;
 }
 
-type Page = "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power" | "visual" | "call" | "plan" | "matchup" | "chat";
-const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "map", "quest", "history"];
+type Page = "kits" | "gunsmith" | "clock" | "net" | "sys" | "raid" | "quests" | "items" | "map" | "quest" | "history" | "crash" | "power" | "visual" | "call" | "plan" | "matchup" | "chat";
+const TARKOV_PAGES: Page[] = ["raid", "quests", "items", "kits", "map", "quest", "history"];
 const COACH_PAGES: Page[] = ["call", "plan", "matchup"];
-const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", "visual", "chat", ...COACH_PAGES, ...TARKOV_PAGES];
+const PAGES: Page[] = ["clock", "net", "sys", "crash", "power", "visual", "chat", "gunsmith", ...COACH_PAGES, ...TARKOV_PAGES];
 
 /** The one page each scene shows. It stays until the scene changes or a deck key asks for another. */
 const HOME: Record<Snapshot["scene"], Page> = { desk: "clock", away: "clock", afk: "clock", game: "net", raid: "map", lobby: "quests" };
@@ -136,6 +141,8 @@ const CRASH_MS = 180_000;
 /** Rows of a long list that fit at once, and how long each set of them stays up, in seconds. */
 const ROWS = 3;
 const ROWS_S = 12;
+/** How long each gun to build stays up while the game is closed and no key steps through them. */
+const BUILD_S = 30;
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T;
 const stage = $("stage");
@@ -252,11 +259,11 @@ interface Row {
   under: string;
 }
 
-/** An item's icon. It takes up no room when it can't be fetched. */
-function itemPicture(id: string): HTMLImageElement {
+/** An item's icon, or its larger picture. It takes up no room when it can't be fetched. */
+function itemPicture(id: string, from = icon): HTMLImageElement {
   const img = document.createElement("img");
   img.alt = "";
-  icon(id).then(
+  from(id).then(
     (url) => (img.src = url),
     () => img.remove(),
   );
@@ -284,13 +291,97 @@ function rows(page: Page, title: string, all: Row[], empty: string): void {
       if (r.lead) li.append(el("b", r.lead));
       if (r.ids?.length) {
         const icons = el("div", "", "icons");
-        icons.append(...r.ids.map(itemPicture));
+        icons.append(...r.ids.map((id) => itemPicture(id)));
         li.append(icons);
       }
       li.append(box);
       return li;
     }),
   );
+}
+
+// ---------- kits and builds ----------
+
+const make = (tag: string, words = "", cls = ""): HTMLElement => Object.assign(document.createElement(tag), { textContent: words, className: cls });
+/** An icon and what it is, with how many when that is more than one. */
+function piece({ id, name, count }: Piece): HTMLElement {
+  const li = make("li");
+  li.append(itemPicture(id), make("span", count > 1 ? `${count}× ${name}` : name));
+  return li;
+}
+
+const KIT_ROWS = 5;
+/** As many pieces of gear as have room. */
+const GEAR = 12;
+let drawnKits = "";
+
+/** The player's kits, with the one to take in white and the one being looked at beside them. */
+function renderKits({ kits, view }: Tarkov): void {
+  const { all, pick, map } = kits;
+  const key = JSON.stringify([kits, view.kit]);
+  if (key === drawnKits) return;
+  drawnKits = key;
+  $("kitsNone").hidden = all.length > 0;
+  $("kitsBody").hidden = !all.length;
+  if (!all.length) return;
+  const picked = all.findIndex((k) => k.name === view.kit);
+  const at = picked < 0 ? pick : picked;
+  const from = Math.max(0, Math.min(at - 2, all.length - KIT_ROWS));
+  $("kitsList").replaceChildren(
+    ...all.slice(from, from + KIT_ROWS).map((k, i) => {
+      const li = make("li", "", `${from + i === pick ? "take" : ""} ${from + i === at ? "at" : ""}`);
+      li.append(make("b", k.name), make("span", k.gun.name));
+      return li;
+    }),
+  );
+  const kit = all[at];
+  // Why it is the one to take, or what it is for.
+  const why = at !== pick ? (kit.maps.length ? `For ${kit.maps.join(", ")}` : kit.role) : !map ? "Take this" : kit.quests.length || kit.maps.includes(map) ? `Take this on ${map}` : `Take this · ${kit.role}`;
+  text("kitWhy", why);
+  text("kitGun", kit.gun.name);
+  text("kitAmmo", `${kit.ammo.count}× ${kit.ammo.name}`);
+  text("kitCost", kit.cost ? `about ${Math.round(kit.cost / 1000)}k ₽` : "");
+  text("kitHow", kit.how);
+  text("kitQuests", kit.quests.length ? `Counts for ${kit.quests.join(", ")}` : "");
+  $("kitPicture").replaceChildren(itemPicture(kit.gun.picture ?? kit.gun.id, large));
+  $("kitGear").replaceChildren(...kit.gear.slice(0, GEAR).map(piece));
+}
+
+let drawnBuild = "";
+let buildsFrom = Date.now();
+
+/** One gun a quest wants built: the numbers it has to reach and the parts it must have. */
+function renderGunsmith({ all, at }: NonNullable<Snapshot["gunsmith"]>, playing: boolean): void {
+  if (shown !== "gunsmith") buildsFrom = Date.now();
+  // With the game closed no key steps through them, so they take turns: the ones to build now, or all.
+  const now = all.some((b) => b.active) ? all.flatMap((b, i) => (b.active ? [i] : [])) : all.map((_, i) => i);
+  const turn = Math.floor((Date.now() - buildsFrom) / 1000 / BUILD_S);
+  const n = playing ? at : now[(Math.max(0, now.indexOf(at)) + turn) % now.length];
+  const b = all[n];
+  const key = JSON.stringify([b, n, all.length]);
+  if (key === drawnBuild) return;
+  drawnBuild = key;
+  $("gunsmithNone").hidden = !!b;
+  $("gunsmithBody").hidden = !b;
+  if (!b) return;
+  text("buildState", [b.active ? "Build now" : b.level ? `From level ${b.level}` : "Later", `${n + 1}/${all.length}`].join(" · "));
+  text("buildGun", b.gun);
+  text("buildQuest", b.quest);
+  $("buildPicture").replaceChildren(itemPicture(b.picture, large));
+  $("buildSpecs").replaceChildren(
+    ...b.specs.map(([name, value]) => {
+      const cell = make("div");
+      cell.append(make("span", name), make("b", value));
+      return cell;
+    }),
+  );
+  $("buildParts").replaceChildren(...b.parts.map(piece), ...b.any.map((a) => make("li", a, "any")));
+  const rows = b.parts.length + b.any.length;
+  $("buildParts").className = `pieces${rows <= 4 ? " few" : ""}${rows <= 2 ? " two" : ""}`;
+  $("buildSpecs").classList.toggle("many", b.specs.length > 6);
+  // What comes after it, where there is room to say so.
+  const then = [...all.slice(n + 1), ...all.slice(0, n)].filter((o) => o.active === b.active).slice(0, 4);
+  text("buildNext", rows <= 3 && then.length ? `${b.active ? "Also now" : "After it"}: ${then.map((o) => o.gun).join(", ")}` : "");
 }
 
 // ---------- the map ----------
@@ -566,7 +657,7 @@ function newsRows({ sold, insurance }: Tarkov["news"]): Row[] {
 const TODO_ROWS = 3;
 
 /** Between raids: the raid to play next and why, and what to take, keep and do after it. */
-function renderAdvice(needs: NonNullable<Tarkov["needs"]>): void {
+function renderAdvice(needs: NonNullable<Tarkov["needs"]>, kits: Tarkov["kits"]): void {
   const [next, ...then] = needs.plan;
   if (!next) return;
   const n = (count: number, what: string): string => `${count} ${what}${count === 1 ? "" : "s"}`;
@@ -597,13 +688,15 @@ function renderAdvice(needs: NonNullable<Tarkov["needs"]>): void {
     const name = others.length ? `${first} or similar` : first;
     keep.set(name, (keep.get(name) ?? 0) + i.count);
   }
-  $("adviceSide").replaceChildren(...part("Bring", next.bring, 3), ...part("Keep if found", [...keep].map(([name, count]) => `${count}× ${name}`), 4), ...part("Then", then.map((s) => `${s.map} (${s.quests})`), 2));
+  const kit = kits.all[kits.pick];
+  $("adviceSide").replaceChildren(...part("Kit", kit ? [`${kit.name}: ${kit.gun.name}`] : [], 1), ...part("Bring", next.bring, 3), ...part("Keep if found", [...keep].map(([name, count]) => `${count}× ${name}`), kit ? 3 : 4), ...part("Then", then.map((s) => `${s.map} (${s.quests})`), 2));
 }
 
 function renderTarkov(t: Tarkov, snap: Snapshot): void {
   const { raid, last, needs, view } = t;
   renderMap(t);
   renderHistory(t.history);
+  renderKits(t);
   if (raid) {
     const { label, time } = raidClock(raid);
     text("raidLabel", label);
@@ -629,7 +722,7 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
   const advise = !raid && needs.plan.length > 0;
   $("advice").hidden = !advise;
   $("questsLabel").hidden = $("questsList").hidden = advise;
-  if (advise) renderAdvice(needs);
+  if (advise) renderAdvice(needs, t.kits);
   text("questsUnknown", needs.unknown ? `${needs.unknown} more ${needs.unknown === 1 ? "quest" : "quests"} not in the data yet` : "");
   if (raid) {
     const here = goals.filter((g) => g.maps.includes(raid.map));
@@ -786,8 +879,9 @@ function render(snap: Snapshot): void {
   const { line, gpu, ingame } = snap;
 
   // Header and footer: what the panel is reacting to.
-  text("ctx", shown === "clock" ? dateLine() : snap.scene === "desk" ? (snap.focus ?? "Desktop") : (snap.tarkov && snap.scene !== "game" ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
+  text("ctx", shown === "clock" ? dateLine() : shown === "gunsmith" ? "Gunsmith" : snap.scene === "desk" ? (snap.focus ?? "Desktop") : (snap.tarkov && snap.scene !== "game" ? (snap.tarkov.raid?.map ?? "Tarkov") : (snap.game ?? "Game")));
   if (snap.tarkov) renderTarkov(snap.tarkov, snap);
+  if (snap.gunsmith) renderGunsmith(snap.gunsmith, !!snap.tarkov);
   if (snap.coach) renderCoach(snap.coach);
   if (shown === "chat") renderChat(snap.chat);
   if (snap.crash) renderCrash(snap.crash);
