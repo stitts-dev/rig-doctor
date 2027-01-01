@@ -98,6 +98,7 @@ pub fn wallpaper_set(app: AppHandle, on: bool) -> Result<Status, String> {
 /// The setting alone. The deck's Globe key uses it: a key press must not bring up a window.
 pub fn set(app: &AppHandle, on: bool) -> Result<Status, String> {
     write(&crate::app_dir(app), on).map_err(|e| e.to_string())?;
+    tray_shows(app, Some(on), None);
     Ok(Status { on, ..status(app) })
 }
 
@@ -125,12 +126,12 @@ pub fn settle(dir: &std::path::Path) -> bool {
     new
 }
 
-/// Whether the app's own window stays closed when it starts. The desktop is the app's face, so it
-/// does whenever the wallpaper is on, except on the very first start, when an app that showed no
-/// window would look broken, and when the window is asked for by name.
-pub fn starts_closed(on: bool, first: bool, args: &[String]) -> bool {
+/// Whether the app's own window stays closed when it starts. It does wherever there is an icon by the
+/// clock to open it from, except on the very first start, when an app that showed no window would
+/// look broken, and when the window is asked for by name.
+pub fn starts_closed(tray: bool, first: bool, args: &[String]) -> bool {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    !has(WINDOW_FLAG) && (has(crate::panel::BACKGROUND_FLAG) || (on && !first))
+    !has(WINDOW_FLAG) && (has(crate::panel::BACKGROUND_FLAG) || (tray && !first))
 }
 
 /// Starts the app with its window open: for testing.
@@ -208,19 +209,85 @@ pub fn on(app: &AppHandle) -> bool {
     cfg!(windows) && flag(app).exists()
 }
 
+/// The ticks in the menu of the icon by the clock.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Checks {
+    wallpaper: tauri::menu::CheckMenuItem<tauri::Wry>,
+    startup: tauri::menu::CheckMenuItem<tauri::Wry>,
+}
+
+/// Has the icon's menu tick what is on now, wherever it was changed from. None is left as it was.
+pub fn tray_shows(app: &AppHandle, wallpaper: Option<bool>, startup: Option<bool>) {
+    use tauri::Manager;
+    let Some(checks) = app.try_state::<Checks>() else { return };
+    for (item, on) in [(&checks.wallpaper, wallpaper), (&checks.startup, startup)] {
+        if let Some(on) = on {
+            let _ = item.set_checked(on);
+        }
+    }
+}
+
+/// Whether the app has its icon by the clock, so its window can be put away and got back.
+pub fn has_tray(app: &AppHandle) -> bool {
+    app.tray_by_id("main").is_some()
+}
+
 /// The tray icon: a click brings the app's window back, and its menu opens or quits the app.
 /// It is how a hidden window is reached, so it is there whether or not wallpaper mode is on.
 #[cfg(windows)]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem};
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+    use tauri::Manager;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    let menu = Menu::with_items(app, &[&MenuItem::with_id(app, "open", "Open Rig Doctor", true, None::<&str>)?, &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?])?;
+    let checks = Checks {
+        wallpaper: CheckMenuItem::with_id(app, "wallpaper", "Desktop wallpaper", true, on(app), None::<&str>)?,
+        // A dev build can't be started at sign-in. What it is now is filled in below.
+        startup: CheckMenuItem::with_id(app, "startup", "Start with Windows", !cfg!(debug_assertions), false, None::<&str>)?,
+    };
+    let menu = Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(app, "open", "Open Rig Doctor", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &checks.wallpaper,
+            &MenuItem::with_id(app, "view", "Switch World and Home", true, None::<&str>)?,
+            &checks.startup,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
+        ],
+    )?;
+    app.manage(checks);
+    // Asking Windows takes a moment, so nothing waits for it.
+    let ask = app.clone();
+    std::thread::spawn(move || tray_shows(&ask, None, crate::panel::autostart().ok()));
     let mut tray = TrayIconBuilder::with_id("main").tooltip("Rig Doctor").menu(&menu).show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.on_menu_event(|app, e| match e.id.as_ref() {
         "open" => drop(wallpaper_open_app(app.clone())),
+        "wallpaper" => {
+            let want = !on(app);
+            if let Err(e) = set(app, want) {
+                eprintln!("wallpaper: {e}");
+                tray_shows(app, Some(!want), None);
+            }
+        }
+        "view" => {
+            if let Err(e) = flip(app) {
+                eprintln!("wallpaper: {e}");
+            }
+        }
+        "startup" => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let done = crate::panel::autostart().and_then(|on| crate::panel::set_autostart(!on));
+                if let Err(e) = done {
+                    eprintln!("startup: {e}");
+                }
+                tray_shows(&app, None, crate::panel::autostart().ok());
+            });
+        }
         "quit" => app.exit(0),
         _ => {}
     })
@@ -670,11 +737,11 @@ mod tests {
     }
 
     #[test]
-    fn the_window_stays_closed_only_when_the_desktop_shows_the_app() {
+    fn the_window_stays_closed_only_when_there_is_an_icon_to_open_it_from() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(starts_closed(true, false, &a(&["app"])));
         assert!(!starts_closed(true, true, &a(&["app"])), "the very first start");
-        assert!(!starts_closed(false, false, &a(&["app"])), "no wallpaper");
+        assert!(!starts_closed(false, false, &a(&["app"])), "no icon to open it from");
         assert!(starts_closed(false, false, &a(&["app", "--background"])));
         assert!(!starts_closed(true, false, &a(&["app", "--window"])));
     }
