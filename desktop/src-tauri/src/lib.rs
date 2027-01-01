@@ -927,6 +927,7 @@ pub fn run() {
             home::home_name,
             home::home_name_box,
             home::home_naming,
+            home::home_naming_fit,
             home::home_naming_close,
             home::home_open_claude,
             home::home_scan

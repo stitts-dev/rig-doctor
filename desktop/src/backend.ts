@@ -515,6 +515,7 @@ function mockBackend(): Backend {
             ...replayPanel,
           } as T;
         case "wallpaper_view":
+        case "home_naming_fit":
         case "home_naming_close":
         case "home_open_claude":
         case "wallpaper_fit":

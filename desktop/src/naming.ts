@@ -34,4 +34,5 @@ $("cancel").addEventListener("click", close);
 document.addEventListener("keydown", (e) => e.key === "Escape" && close());
 // Asked for another device while already open.
 api.on("naming-for", () => void fill());
+void api.call("home_naming_fit", { dpr: window.devicePixelRatio }).catch(() => {});
 void fill();

@@ -288,6 +288,30 @@ fn naming_of(id: u32, given: Option<&crate::devices::Known>, seen: Option<&Devic
     }
 }
 
+/// How big the naming box is at Windows' own text size.
+const NAMING_SIZE: (f64, f64) = (380.0, 214.0);
+
+/// The naming box's size for a page drawn at `dpr` on a display of this `scale`. Windows' text size
+/// enlarges the page but not its window, which would cut off the buttons.
+fn naming_size(dpr: f64, scale: f64) -> (f64, f64) {
+    let text = if dpr > 0.0 && scale > 0.0 { (dpr / scale).max(1.0) } else { 1.0 };
+    (NAMING_SIZE.0 * text, NAMING_SIZE.1 * text)
+}
+
+/// The naming box reports the scale it was drawn at, and its window grows to fit.
+#[tauri::command]
+pub fn home_naming_fit(window: WebviewWindow, dpr: f64) -> Result<(), String> {
+    if window.label() != NAMING_WINDOW {
+        return Err("Not from this window.".into());
+    }
+    let (w, h) = naming_size(dpr, window.scale_factor().map_err(|e| e.to_string())?);
+    if (w, h) == NAMING_SIZE {
+        return Ok(());
+    }
+    window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window.center().map_err(|e| e.to_string())
+}
+
 /// Opens the naming box: a small window of its own, because the wallpaper is never sent the keyboard.
 #[tauri::command]
 pub async fn home_name_box(app: AppHandle, window: WebviewWindow, id: u32) -> Result<(), String> {
@@ -299,7 +323,7 @@ pub async fn home_name_box(app: AppHandle, window: WebviewWindow, id: u32) -> Re
     }
     tauri::WebviewWindowBuilder::new(&app, NAMING_WINDOW, tauri::WebviewUrl::App("naming.html".into()))
         .title("Name this device")
-        .inner_size(380.0, 214.0)
+        .inner_size(NAMING_SIZE.0, NAMING_SIZE.1)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -597,6 +621,15 @@ mod tests {
     fn s(status: &str, updated: u64) -> Value {
         serde_json::json!({"pid": 10, "procStart": "116444786000000000", "sessionId": "abc", "cwd": "C:\\work\\sample-app",
             "name": "Docs pass", "status": status, "statusUpdatedAt": updated})
+    }
+
+    #[test]
+    fn the_naming_box_grows_with_windows_text_size() {
+        assert_eq!(naming_size(1.5, 1.5), (380.0, 214.0));
+        let (w, h) = naming_size(1.8, 1.5);
+        assert!((w - 456.0).abs() < 0.01 && (h - 256.8).abs() < 0.01, "{w} x {h}");
+        assert_eq!(naming_size(0.0, 1.5), (380.0, 214.0), "nonsense changes nothing");
+        assert_eq!(naming_size(1.5, 0.0), (380.0, 214.0));
     }
 
     #[test]
