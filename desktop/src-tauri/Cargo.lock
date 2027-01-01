@@ -3020,7 +3020,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-wallpaper",
- "windows 0.62.2",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
 ]
 

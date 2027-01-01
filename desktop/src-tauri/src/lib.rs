@@ -8,14 +8,18 @@ use std::io::{BufRead, BufReader};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
+pub mod advisor;
 pub mod arrange;
 pub mod billing;
+pub mod crash;
 pub mod deaths;
 pub mod deck;
 pub mod desk;
+pub mod extracts;
 pub mod gain;
 pub mod game_ranges;
 pub mod geoip;
@@ -23,18 +27,26 @@ pub mod helper_proto;
 pub mod home;
 pub mod matches;
 pub mod launchd;
+pub mod loadout;
 pub mod passport;
 #[cfg(unix)]
 pub mod mac_helper;
 pub mod panel;
 pub mod peak;
+pub mod placed;
 pub mod platform;
 pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod chat;
+pub mod coach;
+pub mod position;
+pub mod tarkov;
 pub mod update;
+pub mod visual;
 pub mod wallpaper;
+pub mod watch;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -769,6 +781,9 @@ fn tailscale_peers() -> Result<Vec<TsPeer>, String> {
     Ok(out)
 }
 
+/// The main window was asked to close, so the end of the app is meant.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -796,8 +811,13 @@ pub fn run() {
                 config_path: dir.join("config.json"),
             });
             app.manage(geoip::GeoDb::load(dir.join("geoip")));
+            #[cfg(windows)]
+            watch::start(app.handle());
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
+            tarkov::start(app.handle());
+            coach::start(app.handle());
+            chat::forget(&app_dir(app.handle()).join("chat"));
             deck::start(app.handle());
             update::start(app.handle());
             wallpaper::start(app.handle());
@@ -850,7 +870,10 @@ pub fn run() {
                     let _ = window.minimize();
                     let _ = window.hide();
                 }
-                tauri::WindowEvent::Destroyed => window.app_handle().exit(0),
+                tauri::WindowEvent::CloseRequested { .. } => CLOSING.store(true, Ordering::Relaxed),
+                // A window that went without being closed is a fault: any code but 0 has the app
+                // started again (src/watch.rs).
+                tauri::WindowEvent::Destroyed => window.app_handle().exit(if CLOSING.load(Ordering::Relaxed) { 0 } else { 1 }),
                 _ => {}
             }
         })
@@ -900,6 +923,11 @@ pub fn run() {
             route_auto::route_check,
             route_auto::match_race,
             panel::panel_snapshot,
+            loadout::loadout_read,
+            loadout::loadout_kits,
+            deck::deck_press,
+            tarkov::tarkov_picture,
+            coach::league_picture,
             panel::panel_status,
             panel::panel_set_autostart,
             update::update_status,

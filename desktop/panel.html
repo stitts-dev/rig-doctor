@@ -19,7 +19,7 @@
         <div class="strip">
           <div class="cell"><span class="label">Internet</span><b id="idlePing">–</b></div>
           <div class="cell"><span class="label">GPU</span><b id="idleGpu">–</b></div>
-          <div class="cell"><span class="label">CPU</span><b id="idleCpu">–</b></div>
+          <div class="cell"><span class="label" id="idleCpuLabel">CPU</span><b id="idleCpu">–</b></div>
           <div class="cell"><span class="label">RAM</span><b id="idleRam">–</b></div>
         </div>
       </section>
@@ -50,11 +50,176 @@
         <div class="row">
           <div class="cell"><span class="label">VRAM</span><b id="vram">–</b></div>
           <div class="cell"><span class="label">RAM</span><b id="ram">–</b></div>
+          <div class="cell"><span class="label">RAM + pagefile</span><b id="commit">–</b></div>
         </div>
       </section>
 
+      <section class="page" id="page-power" aria-hidden="true">
+        <div class="label">GPU + CPU power · last 30 min</div>
+        <div class="big"><span id="powerNow">–</span><small>W</small></div>
+        <div id="powerPlot">
+          <span class="tick" id="powerTop"></span><span class="tick" id="powerMid"></span>
+          <svg id="powerChart" viewBox="0 0 680 118" preserveAspectRatio="none" aria-hidden="true">
+            <path id="powerGpuArea" /><path id="powerCpuArea" /><path id="powerSeam" /><path id="powerGrid" />
+          </svg>
+          <span class="tick" id="powerFrom">30 min ago</span><span class="tick" id="powerTo">now</span>
+        </div>
+        <div class="row">
+          <div class="cell"><span class="label"><i class="key gpu"></i>GPU</span><b id="powerGpu">–</b></div>
+          <div class="cell"><span class="label"><i class="key cpu"></i>CPU</span><b id="powerCpu">–</b></div>
+          <div class="cell"><span class="label">Average</span><b id="powerMean">–</b></div>
+          <div class="cell"><span class="label">Peak</span><b id="powerPeak">–</b></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-visual" aria-hidden="true">
+        <h2 id="visualTitle"></h2>
+        <div id="visualBars"></div>
+        <div id="visualPlot">
+          <span class="tick" id="visualTop"></span>
+          <svg id="visualChart" viewBox="0 0 740 180" preserveAspectRatio="none" aria-hidden="true"><path id="visualBase" /><path id="visualFill" /><path id="visualLine" /></svg>
+          <div id="visualTicks"></div>
+        </div>
+        <p id="visualNote"></p>
+      </section>
+
+      <section class="page coach" id="page-call" aria-hidden="true">
+        <div class="coach-head" id="callHead"></div>
+        <div id="callBody"></div>
+        <div class="coach-foot" id="callFoot"></div>
+      </section>
+
+      <section class="page coach" id="page-plan" aria-hidden="true">
+        <div class="coach-head" id="planHead"></div>
+        <ul class="coach-rows" id="planRows"></ul>
+      </section>
+
+      <section class="page coach" id="page-matchup" aria-hidden="true">
+        <div class="coach-head" id="matchupHead"></div>
+        <div id="matchupBody"></div>
+      </section>
+
+      <section class="page coach" id="page-chat" aria-hidden="true">
+        <div class="coach-head">
+          <svg class="sign" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H10l-5 4.5V16H4z" /></svg>
+          <span id="chatState"></span>
+        </div>
+        <div id="chatShots"></div>
+        <div id="chatSaid"><p class="do" id="chatDo"></p><p class="why" id="chatWhy"></p></div>
+        <div class="coach-foot" id="chatMore"></div>
+      </section>
+
+      <section class="page" id="page-crash" aria-hidden="true">
+        <div class="label" id="crashLabel">Crash</div>
+        <div class="big" id="crashCause">–</div>
+        <p id="crashNote"></p>
+        <div class="row" id="crashCells"></div>
+      </section>
+
+      <section class="page" id="page-raid" aria-hidden="true">
+        <div class="label" id="raidLabel">Raid</div>
+        <div class="big" id="raidTime">–</div>
+        <div class="row">
+          <div class="cell"><span class="label">Server</span><b id="raidServer">–</b></div>
+          <div class="cell"><span class="label">Internet</span><b id="raidPing">–</b></div>
+        </div>
+        <div class="row">
+          <div class="cell"><span class="label">GPU</span><b id="raidGpu">–</b></div>
+          <div class="cell"><span class="label">CPU load</span><b id="raidCpu">–</b></div>
+        </div>
+      </section>
+
+      <section class="page list" id="page-quests" aria-hidden="true">
+        <div class="label" id="questsLabel">Quests</div>
+        <p id="questsUnknown"></p>
+        <ul id="questsList"></ul>
+        <div id="advice" hidden>
+          <div id="adviceNow">
+            <div class="label">Next raid</div>
+            <h2 id="adviceMap"></h2>
+            <p id="adviceWhy"></p>
+            <ol id="adviceTodo"></ol>
+          </div>
+          <aside id="adviceSide"></aside>
+        </div>
+      </section>
+
+      <section class="page list" id="page-items" aria-hidden="true">
+        <div class="label" id="itemsLabel">Items</div>
+        <ul id="itemsList"></ul>
+      </section>
+
+      <section class="page" id="page-kits" aria-hidden="true">
+        <p id="kitsNone">No kits yet. They go in kits.json in the app's Tarkov folder.</p>
+        <div id="kitsBody" hidden>
+          <ul id="kitsList"></ul>
+          <div id="kit">
+            <div id="kitTop">
+              <div>
+                <div class="label" id="kitWhy"></div>
+                <h2 id="kitGun"></h2>
+                <p><b id="kitAmmo"></b> <span id="kitCost"></span></p>
+              </div>
+              <div id="kitPicture"></div>
+            </div>
+            <p id="kitHow"></p>
+            <ul class="pieces" id="kitGear"></ul>
+            <p id="kitQuests"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-gunsmith" aria-hidden="true">
+        <p id="gunsmithNone">No gun to build</p>
+        <div id="gunsmithBody" hidden>
+          <div id="buildTop">
+            <div>
+              <div class="label" id="buildState"></div>
+              <h2 id="buildGun"></h2>
+              <p id="buildQuest"></p>
+            </div>
+            <div id="buildPicture"></div>
+          </div>
+          <div id="buildSpecs"></div>
+          <ul class="pieces" id="buildParts"></ul>
+          <p id="buildNext"></p>
+        </div>
+      </section>
+
+      <section class="page list" id="page-quest" aria-hidden="true">
+        <h2 id="questName"></h2>
+        <ul id="questList"></ul>
+      </section>
+
+      <section class="page" id="page-history" aria-hidden="true">
+        <div class="row">
+          <div class="cell"><span class="label">Raids</span><b id="histRaids">–</b></div>
+          <div class="cell"><span class="label">Scav</span><b id="histScav">–</b></div>
+          <div class="cell"><span class="label">In raid</span><b id="histTime">–</b></div>
+          <div class="cell"><span class="label">Queue</span><b id="histQueue">–</b></div>
+        </div>
+        <div class="tables">
+          <table><caption class="label">Usual ping</caption><tbody id="histServers"></tbody></table>
+          <table><caption class="label">Last raids</caption><tbody id="histLast"></tbody></table>
+        </div>
+      </section>
+
+      <section class="page" id="page-map" aria-hidden="true">
+        <div id="mapBox">
+          <div id="mapSheet"><img id="mapImage" alt="" /><div id="mapMarks"></div></div>
+          <p class="label" id="mapNote"></p>
+        </div>
+        <aside id="mapSide">
+          <div class="label" id="mapName"></div>
+          <b id="mapTime"></b>
+          <h3 id="mapTitle"></h3>
+          <ol id="mapGoals"></ol>
+          <p id="mapWays"></p>
+          <small>Map: tarkov.dev, CC BY-NC-SA</small>
+        </aside>
+      </section>
+
       <footer id="foot">
-        <div id="dots"></div>
         <span class="label" id="note"></span>
       </footer>
     </main>

@@ -565,3 +565,42 @@ button, input { font: inherit; color: inherit; }
 .billing-ledger [data-decision="refunded"] { color: var(--ink-2); }
 /* Error text can hold long tokens with no spaces to break at. */
 #billing .relay-err { overflow-wrap: anywhere; }
+
+/* Tarkov: the list, the one picked, and the mini screen's keys. Taller than the logs, since a gun's
+   parts have to fit without scrolling. */
+#stage.tarkov-open #globe { bottom: max(56%, 400px); }
+#stage.tarkov-open .legend, #stage.tarkov-open .status-card { display: none; }
+.peak.tarkov { height: max(56%, 400px); display: grid; grid-template-columns: 220px minmax(0, 1fr) 250px; }
+.peak.tarkov[hidden], .tk-file[hidden] { display: none; }
+.tk-list, .tk-detail, .tk-keys { min-height: 0; min-width: 0; padding: 12px 14px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ink-4) transparent; }
+.tk-list { border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.tk-list .seg { flex: none; display: flex; }
+.tk-list .seg .btn { flex: 1; }
+.tk-list .rank { flex: 1; min-height: 0; margin: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ink-4) transparent; }
+.tk-list .rank .r { grid-template-columns: 1fr auto; }
+.tk-file .btn { border-color: var(--line-2); color: var(--ink-2); }
+.tk-keys { border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.tk-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tk-pad .btn { padding: 9px 4px; }
+.tk-pad[data-steer] { grid-template-columns: 1fr 1fr; padding-top: 10px; border-top: 1px solid var(--line); }
+.tk-pad .btn:disabled { opacity: .35; cursor: default; border-color: var(--line-2); color: var(--ink-2); }
+.tk-body h2 { margin: 2px 0; font-size: 24px; line-height: 1.2; font-weight: 600; }
+.tk-body p { margin: 0; color: var(--ink-2); }
+.tk-body .tk-how { margin-bottom: 10px; font-size: 14px; color: var(--ink); }
+.tk-body > .foot { margin-top: 10px; }
+.tk-top { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+.tk-top > :first-child { min-width: 0; }
+.tk-right { flex: none; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 16px; }
+.tk-right img { width: 190px; height: 76px; object-fit: contain; filter: grayscale(1) brightness(1.15); }
+.tk-nav { display: flex; gap: 6px; }
+.tk-specs { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 0 0 10px; padding: 9px 0; border: solid var(--line); border-width: 1px 0; }
+.tk-specs dt { font-size: 11px; color: var(--ink-3); }
+.tk-specs dd { margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tk-pieces { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 14px; }
+.tk-pieces li { min-height: 40px; display: flex; align-items: center; gap: 10px; }
+.tk-pieces img { flex: none; width: 38px; height: 38px; object-fit: contain; }
+.tk-pieces .any { font-weight: 600; }
+.tk-pieces .any::before { content: ""; flex: none; width: 12px; height: 12px; margin: 0 13px; border: 1px solid var(--ink-3); }
+@container stage (max-width: 1100px) { .tk-right { flex-direction: column; align-items: flex-end; gap: 4px; } .tk-right img { height: 56px; } }
+/* The side panels are about routes, and would lie over the list and the keys. */
+#app:has(#stage.tarkov-open) :is(#left, #right) { display: none; }

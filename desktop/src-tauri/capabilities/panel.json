@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "Mini screen window: hears when a deck key asks for a page",
+  "windows": ["panel"],
+  "permissions": ["core:event:default"]
+}

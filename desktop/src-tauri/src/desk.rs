@@ -1,6 +1,6 @@
-//! What the deck's Mic, Desktop and Clip keys do on this PC (src/deck.rs answers for them): mute
-//! every microphone, swap between Windows' virtual desktops, one of them for coding, and save clips
-//! with NVIDIA's Instant Replay.
+//! What the deck's Overlay, Desktop and Clip keys do on this PC (src/deck.rs answers for them): show
+//! NVIDIA's statistics over the game, swap between Windows' virtual desktops, one of them for coding,
+//! and save clips with NVIDIA's Instant Replay.
 //!
 //! Windows has no public way to switch desktops, so this presses its own shortcut and reads which
 //! desktop is up from the registry, where Explorer keeps it.
@@ -40,6 +40,21 @@ impl AutoClip {
         *self = AutoClip { playing: game, changed: 0 };
         Some(game)
     }
+}
+
+/// What the NVIDIA app's control program answered to the request numbered 2 (null when it had only
+/// words to say), or None for any other line it writes.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn nvidia_answer(line: &str) -> Option<Result<serde_json::Value, String>> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    if v["id"] != 2 {
+        return None;
+    }
+    let r = &v["result"];
+    if r.is_object() && r["isError"] != true {
+        return Some(Ok(r["structuredContent"].clone()));
+    }
+    Some(Err(v["error"]["message"].as_str().or(r["content"][0]["text"].as_str()).unwrap_or("The NVIDIA app refused.").into()))
 }
 
 type Id = [u8; 16];
@@ -89,16 +104,14 @@ pub fn is_running(run: &str, names: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub use win::{clip, desktops, follow_games, mic_muted, replay_on, stop_replay, toggle_mic, toggle_work};
+pub use win::{clip, desktops, follow_games, overlay_on, replay_on, stop_replay, toggle_overlay, toggle_work};
 
 #[cfg(windows)]
 mod win {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::Media::Audio::{eCapture, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
     use windows_sys::Win32::System::Registry::{RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_CONTROL, VK_LEFT, VK_LWIN, VK_RIGHT,
@@ -222,8 +235,47 @@ mod win {
 
     // ---------- clips ----------
 
-    /// Where the NVIDIA app keeps its capture settings. It has no public API, so its own shortcuts
-    /// are pressed, whatever they are set to, and its own switch is read.
+    /// The NVIDIA app's own control program, which speaks MCP: a line of JSON each way.
+    const CONTROL: &str = r"NVIDIA Corporation\NVIDIA App\McpServer\NvAppMcpServer.exe";
+    const CAPTURE: &str = "nvapp_overlay_capture";
+
+    /// Asks one of the control program's tools to do something. None when this version has no control
+    /// program. Preferred to pressing its shortcuts, which don't arrive while some games have focus.
+    fn control(tool: &str, arguments: serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+        use std::io::{BufRead, Write};
+        use std::process::Stdio;
+        let exe = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?).join(CONTROL);
+        if !exe.is_file() {
+            return None;
+        }
+        let ask = || -> Result<serde_json::Value, String> {
+            let mut child = crate::cmd(&exe.to_string_lossy()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+            let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let lines = stdout.map(std::io::BufReader::new).into_iter().flat_map(|r| r.lines().map_while(Result::ok));
+                if let Some(answer) = lines.filter_map(|l| nvidia_answer(&l)).next() {
+                    let _ = tx.send(answer);
+                }
+            });
+            let sent = stdin.ok_or("no input".to_string()).and_then(|mut to| {
+                let hello = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "rig-doctor", "version": env!("CARGO_PKG_VERSION") } } });
+                let ready = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+                let call = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
+                to.write_all(format!("{hello}\n{ready}\n{call}\n").as_bytes()).map_err(|e| e.to_string())?;
+                Ok(to)
+            });
+            // It ends when its input closes, answered or not, so the input stays open until then.
+            let answer = sent.and_then(|_open| rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "The NVIDIA app did not answer.".to_string())?);
+            let _ = child.kill();
+            let _ = child.wait();
+            answer
+        };
+        Some(ask())
+    }
+
+    /// Where the NVIDIA app keeps its capture settings: its own switch is read here, and its
+    /// shortcuts, for a version without the control program.
     const NVIDIA: &str = r"Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS";
     const REPLAY_ON: &str = "{1B1D3DAA-601D-49E5-8508-81736CA28C6D}";
 
@@ -242,8 +294,11 @@ mod win {
         number(REPLAY_ON).map(|v| v != 0)
     }
 
-    fn set_replay(on: bool) -> Result<(), String> {
-        press(&shortcut("IRToggle")?);
+    pub(super) fn set_replay(on: bool) -> Result<(), String> {
+        match control(CAPTURE, serde_json::json!({ "action": "toggle_instant_replay", "enable": on })) {
+            Some(done) => drop(done?),
+            None => press(&shortcut("IRToggle")?),
+        }
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(2500) {
             if replay_on() == Some(on) {
@@ -258,7 +313,10 @@ mod win {
     /// nothing to save. Returns whether a clip was asked for.
     pub fn clip() -> Result<bool, String> {
         if replay_on().ok_or("The NVIDIA app is not here.")? {
-            press(&shortcut("DVR")?);
+            // It takes only so many requests in a few seconds. A clip can't wait, so then the shortcut.
+            if !matches!(control(CAPTURE, serde_json::json!({ "action": "save_instant_replay" })), Some(Ok(_))) {
+                press(&shortcut("DVR")?);
+            }
             return Ok(true);
         }
         set_replay(true).map(|_| false)
@@ -272,96 +330,38 @@ mod win {
     /// app is open.
     pub fn follow_games() {
         let mut auto = AutoClip::default();
+        // What it should be, until it is: a switch that failed is tried again on the next look.
+        let mut want = None;
         loop {
-            if let Some(on) = auto.look(crate::panel::running_game().is_some()) {
-                if replay_on().is_some_and(|now| now != on) {
-                    if let Err(e) = set_replay(on) {
-                        eprintln!("deck: {e}");
-                    }
+            want = auto.look(crate::panel::running_game().is_some()).or(want);
+            if let Some(on) = want {
+                if replay_on().is_none_or(|now| now == on) {
+                    want = None;
+                } else if let Err(e) = set_replay(on) {
+                    eprintln!("deck: {e}");
                 }
             }
             std::thread::sleep(Duration::from_secs(5));
         }
     }
 
-    // ---------- microphones ----------
+    // ---------- the statistics overlay ----------
 
-    /// Runs `f` with every microphone that is plugged in, each with its id.
-    fn with_mics<T>(f: impl FnOnce(&[(String, IAudioEndpointVolume)]) -> windows::core::Result<T>) -> Result<T, String> {
-        // SAFETY: COM is started on this thread before use and ended after the last interface is
-        // dropped, which happens when `run` returns. Ids are freed as their contract asks.
-        unsafe {
-            let started = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-            let run = || -> windows::core::Result<T> {
-                let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-                let found = all.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
-                let mut mics = Vec::new();
-                for i in 0..found.GetCount()? {
-                    let device = found.Item(i)?;
-                    let id = device.GetId()?;
-                    let name = id.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(id.0 as _));
-                    mics.push((name, device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)?));
-                }
-                f(&mics)
-            };
-            let out = run().map_err(|e| e.message().to_string());
-            if started {
-                CoUninitialize();
-            }
-            out
-        }
+    /// As last switched here. Asking the NVIDIA app starts a program, so only a press does.
+    static OVERLAY: AtomicBool = AtomicBool::new(false);
+
+    pub fn overlay_on() -> bool {
+        OVERLAY.load(Ordering::Relaxed)
     }
 
-    /// Whether every microphone is muted. None when there is none.
-    pub fn mic_muted() -> Option<bool> {
-        with_mics(|mics| {
-            for (_, m) in mics {
-                // SAFETY: a live interface from `with_mics`.
-                if !unsafe { m.GetMute() }?.as_bool() {
-                    return Ok(Some(false));
-                }
-            }
-            Ok((!mics.is_empty()).then_some(true))
-        })
-        .ok()
-        .flatten()
-    }
-
-    /// Mutes every microphone, or gives back the ones the last press muted. A microphone that was
-    /// already muted by hand stays muted.
-    pub fn toggle_mic() -> Result<bool, String> {
-        static MUTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
-        let mut ours = MUTED.lock().map_err(|e| e.to_string())?;
-        with_mics(|mics| {
-            // SAFETY: live interfaces from `with_mics`; no event context is passed.
-            unsafe {
-                let mut open = Vec::new();
-                for (id, m) in mics {
-                    if !m.GetMute()?.as_bool() {
-                        open.push((id, m));
-                    }
-                }
-                if !open.is_empty() {
-                    for (id, m) in open {
-                        m.SetMute(true, std::ptr::null())?;
-                        if !ours.contains(id) {
-                            ours.push(id.clone());
-                        }
-                    }
-                    return Ok(true);
-                }
-                // Nothing remembered (the app was restarted): give them all back.
-                let known = mics.iter().any(|(id, _)| ours.contains(id));
-                for (id, m) in mics {
-                    if !known || ours.contains(id) {
-                        m.SetMute(false, std::ptr::null())?;
-                    }
-                }
-                ours.clear();
-                Ok(false)
-            }
-        })
+    /// Shows or hides NVIDIA's statistics over whatever is on the main screen.
+    pub fn toggle_overlay() -> Result<bool, String> {
+        const MISSING: &str = "The NVIDIA app is not here.";
+        let now = control("nvapp_overlay_get_status", serde_json::json!({})).ok_or(MISSING)??;
+        let on = !now["statsOverlayEnabled"].as_bool().ok_or("The NVIDIA app didn't say whether it shows.")?;
+        control("nvapp_overlay_configure_stats", serde_json::json!({ "enable": on })).ok_or(MISSING)??;
+        OVERLAY.store(on, Ordering::Relaxed);
+        Ok(on)
     }
 }
 
@@ -370,11 +370,11 @@ pub fn desktops() -> Option<Desktops> {
     None
 }
 #[cfg(not(windows))]
-pub fn mic_muted() -> Option<bool> {
-    None
+pub fn overlay_on() -> bool {
+    false
 }
 #[cfg(not(windows))]
-pub fn toggle_mic() -> Result<bool, String> {
+pub fn toggle_overlay() -> Result<bool, String> {
     Err("Only on Windows.".into())
 }
 #[cfg(not(windows))]
@@ -419,6 +419,29 @@ mod tests {
     }
 
     #[test]
+    fn answers_from_the_nvidia_app() {
+        assert_eq!(nvidia_answer(r#"{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{}}}"#), None, "its hello");
+        assert_eq!(nvidia_answer("starting"), None);
+        assert_eq!(nvidia_answer(r#"{"id":2,"result":{"content":[{"type":"text","text":"I've turned Instant Replay on."}]}}"#), Some(Ok(serde_json::Value::Null)));
+        assert_eq!(nvidia_answer(r#"{"id":2,"result":{"content":[],"structuredContent":{"statsOverlayEnabled":true}}}"#).unwrap().unwrap()["statsOverlayEnabled"], true);
+        assert_eq!(nvidia_answer(r#"{"id":2,"result":{"isError":true,"content":[{"type":"text","text":"No."}]}}"#), Some(Err("No.".into())));
+        assert_eq!(nvidia_answer(r#"{"id":2,"error":{"code":-32602,"message":"Bad."}}"#), Some(Err("Bad.".into())));
+    }
+
+    /// Switches this PC's Instant Replay and puts it back: `cargo test real_replay -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "switches Instant Replay on this PC"]
+    fn real_replay() {
+        let was = win::replay_on().expect("the NVIDIA app");
+        for on in [!was, was] {
+            win::set_replay(on).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(6));
+            assert_eq!(win::replay_on(), Some(on));
+        }
+    }
+
+    #[test]
     fn auto_clip_follows_games_opening_and_closing() {
         let mut auto = AutoClip::default();
         let mut look = |games: &[bool]| games.iter().map(|g| auto.look(*g)).collect::<Vec<_>>();
@@ -439,9 +462,9 @@ mod tests {
     #[test]
     #[ignore]
     #[cfg(windows)]
-    fn this_pc_reads_desktops_and_mics() {
+    fn this_pc_reads_desktops() {
         let d = desktops().expect("desktops");
-        println!("{} of {}, mics muted: {:?}, replay on: {:?}, game: {:?}", d.name(), d.all.len(), mic_muted(), replay_on(), crate::panel::running_game());
+        println!("{} of {}, replay on: {:?}, game: {:?}", d.name(), d.all.len(), replay_on(), crate::panel::running_game());
         assert!(d.current < d.all.len());
     }
 }

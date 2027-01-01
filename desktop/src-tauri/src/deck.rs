@@ -8,6 +8,7 @@
 //! Replies hold counts and measurements, never an address, a session's name or its text. Nothing
 //! here can switch the tunnel: that raises a Windows prompt, which would pull a player out of a match.
 
+use crate::tarkov::Key;
 use crate::panel::{Page, Panel, Snapshot};
 use crate::proof::VerdictKind;
 use crate::route_auto::MatchRace;
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const SETTINGS: &str = "deck.json";
 /// A request has this long to arrive whole, and a reply this long to be taken.
@@ -27,11 +28,10 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const HEADER_MAX: usize = 8 * 1024;
 /// Numbers older than this are not passed on. The panel draws the same line (src/panel.ts).
 const STALE_MS: u64 = 5000;
-/// A reply this far above the last minute's average is a spike.
-const SPIKE_MS: f64 = 30.0;
 const GPU_HOT_C: u32 = 85;
-/// Counting Claude sessions reads the process list, and the match race reads the match log.
-const AGENTS_EVERY: Duration = Duration::from_secs(5);
+/// Less than this share of the memory limit left is low. A game loading a map can ask for more.
+const MEMORY_LOW: f64 = 0.1;
+/// The match race reads the match log.
 const RACE_EVERY: Duration = Duration::from_secs(60);
 /// How often the running League match is read.
 const MATCH_EVERY: Duration = Duration::from_secs(3);
@@ -61,44 +61,35 @@ fn fresh(snap: &Snapshot) -> bool {
     snap.age_ms <= STALE_MS
 }
 
-/// The page after the one asked for last. The panel says what it shows only once a second, so a
-/// quick second press steps on from the held page, not from what is still on screen.
-fn next_page(hold: Option<Page>, shown: Page) -> Page {
-    hold.unwrap_or(shown).next()
+/// The Hardware key's page: a crash nobody has looked at yet, else the numbers. Pressed again on the
+/// numbers it goes back to the last crash.
+fn hardware_page(hold: Option<Page>, crash: Option<&crate::crash::Crash>) -> Page {
+    match crash {
+        Some(c) if !c.seen || hold == Some(Page::Sys) => Page::Crash,
+        _ => Page::Sys,
+    }
 }
 
-/// How many Claude sessions wait and work, and when the newest of the waiting ones began to.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Sessions {
-    waiting: usize,
-    working: usize,
-    since: Option<u64>,
-}
-
-fn sessions_of(all: &[crate::home::Agent]) -> Sessions {
-    let waiting = || all.iter().filter(|a| a.state == "waiting");
-    Sessions { waiting: waiting().count(), working: all.iter().filter(|a| a.state == "working").count(), since: waiting().map(|a| a.since).max() }
+/// The Power key's page: a new chart nobody has looked at yet, else the power drawn. Pressed again
+/// there it goes to the last chart.
+fn power_page(hold: Option<Page>, visual: &crate::visual::Visual) -> Page {
+    let any = visual.busy || visual.chart.is_some();
+    if visual.ready() || (hold == Some(Page::Power) && any) { Page::Visual } else { Page::Power }
 }
 
 /// What the keys show.
-pub fn state_of(snap: &Snapshot, shown: Page, claude: Sessions, race: Option<&MatchRace>) -> Value {
-    let line = &snap.line;
-    let spike = match (line.last_ms, line.avg_ms) {
-        (Some(last), Some(avg)) => last >= avg + SPIKE_MS,
-        _ => false,
-    };
-    // No history yet means nothing was measured, which is not a lost echo.
-    let measured = !line.history.is_empty();
+pub fn state_of(snap: &Snapshot, shown: Page, race: Option<&MatchRace>) -> Value {
     json!({
         "ok": true,
-        "ping": (fresh(snap) && measured).then(|| json!({ "ms": line.last_ms, "online": line.online, "alert": !line.online || line.last_ms.is_none() || spike })),
         "hw": fresh(snap).then(|| json!({
             "gpu_c": snap.gpu.as_ref().map(|g| g.temp_c),
             "cpu_pct": snap.cpu_pct,
+            "low": snap.commit_limit_gb - snap.commit_gb < snap.commit_limit_gb * MEMORY_LOW,
+            "crashed": snap.crash.as_ref().is_some_and(|c| !c.seen),
             "hot": snap.gpu.as_ref().is_some_and(|g| g.temp_c >= GPU_HOT_C),
         })),
-        "panel": fresh(snap).then(|| json!({ "page": snap.hold.unwrap_or(shown), "held": snap.hold.is_some() })),
-        "claude": { "waiting": claude.waiting, "working": claude.working, "since": claude.since },
+        "panel": fresh(snap).then(|| json!({ "page": shown, "held": snap.hold.is_some(), "scene": snap.scene })),
+        "visual": { "busy": snap.visual.busy, "ready": snap.visual.ready() },
         // A relay's saved name can be anything, so only which kind of path won is passed on.
         "route": race.map(|r| json!({
             "best": if r.pick.id == "direct" { "direct" } else { "relay" },
@@ -221,10 +212,9 @@ fn cached<T: Clone>(slot: &Cached<T>, every: Duration, make: impl FnOnce() -> T)
     Ok(v)
 }
 
-struct App {
+pub struct App {
     app: AppHandle,
     dir: PathBuf,
-    agents: Cached<Sessions>,
     race: Cached<Option<MatchRace>>,
     checking: AtomicBool,
     work: Vec<crate::desk::Program>,
@@ -236,7 +226,139 @@ impl App {
         let panel = self.app.state::<Arc<Panel>>();
         let page = pick(&panel)?;
         *panel.hold.lock().map_err(|e| e.to_string())? = page;
+        *panel.hold_in_game.lock().map_err(|e| e.to_string())? = crate::panel::read(&panel)?.mode == "game";
+        *panel.pressed.lock().map_err(|e| e.to_string())? = Some(Instant::now());
+        if let Some(page) = page {
+            // The key that was pressed lights now. The mini screen corrects this if it shows another.
+            *panel.shown.lock().map_err(|e| e.to_string())? = page;
+        }
+        if let Some(c) = panel.crash.lock().map_err(|e| e.to_string())?.as_mut() {
+            c.pinned = false;
+            c.seen |= page == Some(Page::Crash);
+        }
+        // The mini screen asks once a second. A press shows now.
+        let _ = self.app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ());
         Ok(json!({ "ok": true }))
+    }
+
+    fn tarkov(&self) -> Option<crate::tarkov::Tarkov> {
+        self.app.state::<Arc<crate::tarkov::Watch>>().now()
+    }
+
+    fn hold_tarkov(&self, page: Page) -> Result<Value, String> {
+        self.tarkov().ok_or("Tarkov isn't running.")?;
+        self.hold(|_| Ok(Some(page)))
+    }
+
+    /// A key for Tarkov's map and quest pages, acting on the page that is up.
+    fn steer(&self, key: Key) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>();
+        let held = crate::panel::read(&panel)?.hold;
+        let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
+        let on = held.unwrap_or(shown);
+        if let (Page::Gunsmith, Key::Next | Key::Previous) = (on, key) {
+            self.store().step(if key == Key::Next { 1 } else { -1 });
+            return self.hold(|_| Ok(Some(on)));
+        }
+        let page = self.app.state::<Arc<crate::tarkov::Watch>>().press(key, on)?;
+        self.hold(|_| Ok(Some(page)))
+    }
+
+    /// A key for the coach's pages, acting on the page that is up.
+    fn coach(&self, key: crate::coach::Key) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>();
+        let held = crate::panel::read(&panel)?.hold;
+        let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
+        let page = self.app.state::<Arc<crate::coach::Watch>>().press(key, held.unwrap_or(shown))?;
+        self.hold(|_| Ok(Some(page)))
+    }
+
+    /// Brings up the items page. The news on it is then seen, or cleared.
+    fn items(&self, clear: bool) -> Result<Value, String> {
+        self.app.state::<Arc<crate::tarkov::Watch>>().looked(clear)?;
+        self.hold_tarkov(Page::Items)
+    }
+
+    fn store(&self) -> Arc<crate::loadout::Store> {
+        self.app.state::<Arc<crate::loadout::Store>>().inner().clone()
+    }
+
+    /// Whether there are guns to build, and no raid on to keep the player from it.
+    fn building(&self) -> bool {
+        !self.tarkov().is_some_and(|t| t.raid.is_some()) && self.store().any()
+    }
+
+    /// Opens the picked quest's wiki page in the browser, or that of the build on screen.
+    fn wiki(&self) -> Result<Value, String> {
+        use tauri_plugin_opener::OpenerExt;
+        let now = self.tarkov().ok_or("Tarkov isn't running.")?;
+        let shown = *self.app.state::<Arc<Panel>>().shown.lock().map_err(|e| e.to_string())?;
+        let page = if shown == Page::Gunsmith { self.store().wiki() } else { now.wiki().map(String::from) };
+        let page = page.ok_or("Pick a quest first.")?;
+        self.app.opener().open_url(page, None::<&str>).map_err(|e| e.to_string())?;
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Opens Windows' own snipping overlay by its address. League drops a Win+Shift+S that a program
+    /// pressed, so the shortcut never reached Windows while it was in front.
+    fn snip(&self) -> Result<Value, String> {
+        use tauri_plugin_opener::OpenerExt;
+        if !cfg!(windows) {
+            return Err("Only on Windows.".into());
+        }
+        self.app.opener().open_url("ms-screenclip:", None::<&str>).map_err(|e| e.to_string())?;
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Has Claude pick a chart, on a thread of its own, and brings its page up meanwhile.
+    fn visual(&self) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>().inner().clone();
+        let begun = panel.visual.lock().map_err(|e| e.to_string())?.start();
+        if begun {
+            let (app, dir) = (self.app.clone(), self.dir.clone());
+            std::thread::spawn(move || {
+                let raids = app.state::<Arc<crate::tarkov::Watch>>().played();
+                let power: Vec<_> = panel.power.lock().map(|p| p.iter().copied().collect()).unwrap_or_default();
+                let before = panel.visual.lock().map(|v| v.before()).unwrap_or_default();
+                let made = crate::visual::make(&raids, &crate::matches::read_log(&dir), &power, &before);
+                if let Ok(mut v) = panel.visual.lock() {
+                    v.finish(made);
+                }
+                let _ = app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ());
+            });
+        }
+        self.hold(|_| Ok(Some(Page::Visual)))
+    }
+
+    /// Takes a picture of every screen, has Claude answer on a thread of its own, and brings the
+    /// chat's page up meanwhile.
+    fn chat(&self) -> Result<Value, String> {
+        let panel = self.app.state::<Arc<Panel>>().inner().clone();
+        if !panel.chat.lock().map_err(|e| e.to_string())?.busy {
+            let shots = crate::chat::shots();
+            let mut chat = panel.chat.lock().map_err(|e| e.to_string())?;
+            match shots {
+                // A second press came while the pictures were taken.
+                _ if chat.busy => {}
+                Err(why) => chat.fail(why),
+                Ok(shots) => {
+                    chat.start(&shots);
+                    drop(chat);
+                    let (app, dir, brief, to) = (self.app.clone(), self.dir.join("chat"), self.app.state::<Arc<crate::coach::Watch>>().brief(), panel.clone());
+                    let begun = std::thread::Builder::new().spawn(move || {
+                        let said = crate::chat::ask(&dir, &shots, &brief);
+                        if let Ok(mut c) = to.chat.lock() {
+                            c.finish(said);
+                        }
+                        let _ = app.emit_to(crate::panel::LABEL, crate::panel::LOOK, ());
+                    });
+                    if let Err(e) = begun {
+                        panel.chat.lock().map_err(|e| e.to_string())?.finish(Err(e.to_string()));
+                    }
+                }
+            }
+        }
+        self.hold(|_| Ok(Some(Page::Chat)))
     }
 
     fn check(&self) -> Result<Value, String> {
@@ -251,33 +373,27 @@ impl App {
 
 }
 
-/// Claude's desktop app is a packaged app, so it is opened by its package's id.
-#[cfg(windows)]
-fn open_claude() -> Result<Value, String> {
-    std::process::Command::new("explorer.exe").arg(r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude").spawn().map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true }))
-}
-
-#[cfg(not(windows))]
-fn open_claude() -> Result<Value, String> {
-    Err("Only on Windows.".into())
-}
-
 impl Host for App {
     fn state(&self) -> Result<Value, String> {
         let panel = self.app.state::<Arc<Panel>>();
-        let snap = crate::panel::read(&panel)?;
+        let mut snap = crate::panel::read(&panel)?;
+        let tarkov = self.tarkov();
+        snap.scene = crate::panel::scene_of(&snap, tarkov.as_ref().map(|t| t.raid.is_some()));
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
-        let agents = cached(&self.agents, AGENTS_EVERY, || sessions_of(&crate::home::agents(false)))?;
         let race = cached(&self.race, RACE_EVERY, || {
             let relays = crate::relay::list(&self.dir).ok()?;
             Some(crate::route_auto::race(&crate::matches::read_log(&self.dir), &crate::route_auto::candidates(&relays)))
         })?;
-        let mut state = state_of(&snap, shown, agents, race.as_ref());
-        state["mic"] = json!(crate::desk::mic_muted().map(|muted| json!({ "muted": muted })));
+        let mut state = state_of(&snap, shown, race.as_ref());
+        state["overlay"] = json!({ "on": crate::desk::overlay_on() });
         state["desktop"] = json!(crate::desk::desktops().map(|d| json!({ "name": d.name(), "code": d.on_code() })));
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
+        // The mini screen has the quests. The keys have room for the raid.
+        let building = self.building();
+        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "map": t.view.map, "quests": t.view.quests, "found": t.found, "builds": building, "kits": !t.kits.all.is_empty(), "news": t.news.fresh })));
+        state["chat"] = json!({ "busy": snap.chat.busy, "any": snap.chat.any(), "ready": snap.chat.ready() });
+        state["coach"] = json!(self.app.state::<Arc<crate::coach::Watch>>().now().map(|c| json!({ "front": snap.league && snap.mode == "game", "on": c.on, "any": c.home.is_some(), "fresh": c.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
         Ok(state)
     }
@@ -285,23 +401,69 @@ impl Host for App {
     fn act(&self, path: &str) -> Option<Result<Value, String>> {
         Some(match path {
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
-            "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
-            "/panel/next" => self.hold(|p| {
-                let held = *p.hold.lock().map_err(|e| e.to_string())?;
-                let shown = *p.shown.lock().map_err(|e| e.to_string())?;
-                Ok(Some(next_page(held, shown)))
+            "/panel/sys" => self.hold(|p| {
+                let held = crate::panel::read(p)?.hold;
+                Ok(Some(hardware_page(held, p.crash.lock().map_err(|e| e.to_string())?.as_ref())))
             }),
-            "/panel/auto" => self.hold(|_| Ok(None)),
-            "/claude" => open_claude(),
+            "/panel/power" => self.hold(|p| {
+                let now = crate::panel::read(p)?;
+                Ok(Some(power_page(now.hold, &now.visual)))
+            }),
+            "/visual" => self.visual(),
+            "/panel/raid" => self.hold_tarkov(Page::Raid),
+            "/panel/quests" => self.hold_tarkov(Page::Quests),
+            "/panel/items" => self.items(false),
+            "/tarkov/items/clear" => self.items(true),
+            "/panel/kits" => self.hold_tarkov(Page::Kits),
+            "/panel/gunsmith" if !self.building() => Err("No gun to build.".into()),
+            "/panel/gunsmith" => self.hold(|_| Ok(Some(Page::Gunsmith))),
+            "/panel/history" => self.hold_tarkov(Page::History),
+            "/tarkov/map" => self.steer(Key::Map),
+            "/tarkov/map/other" => self.steer(Key::OtherMap),
+            "/tarkov/zoom" => self.steer(Key::Zoom),
+            "/tarkov/layer" => self.steer(Key::Layer),
+            "/tarkov/next" => self.steer(Key::Next),
+            "/tarkov/previous" => self.steer(Key::Previous),
+            "/tarkov/wiki" => self.wiki(),
+            "/panel/call" => self.app.state::<Arc<crate::coach::Watch>>().newest().and_then(|page| self.hold(|_| Ok(Some(page)))),
+            "/chat/new" => self.chat(),
+            "/panel/chat" => self.hold(|p| {
+                let mut chat = p.chat.lock().map_err(|e| e.to_string())?;
+                chat.look_back();
+                if chat.any() { Ok(Some(Page::Chat)) } else { Err("There is no chat yet.".into()) }
+            }),
+            "/chat/open" => {
+                let chat = crate::panel::read(&self.app.state::<Arc<Panel>>()).map(|s| s.chat);
+                chat.and_then(|c| crate::chat::open(&c, &self.dir.join("chat"))).map(|_| json!({ "ok": true }))
+            }
+            "/coach/view" => self.coach(crate::coach::Key::View),
+            "/coach/previous" => self.coach(crate::coach::Key::Previous),
+            "/coach/next" => self.coach(crate::coach::Key::Next),
+            "/coach/toggle" => self.app.state::<Arc<crate::coach::Watch>>().toggle().map(|on| json!({ "ok": true, "on": on })),
+            "/panel/next" => self.hold(|p| {
+                let held = crate::panel::read(p)?.hold;
+                let shown = *p.shown.lock().map_err(|e| e.to_string())?;
+                Ok(Some(held.unwrap_or(shown).next(self.tarkov().is_some(), self.building(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
+            }),
+            "/panel/previous" => self.hold(|p| {
+                let held = crate::panel::read(p)?.hold;
+                let shown = *p.shown.lock().map_err(|e| e.to_string())?;
+                Ok(Some(held.unwrap_or(shown).previous(self.tarkov().is_some(), self.building(), self.app.state::<Arc<crate::coach::Watch>>().now().as_ref())))
+            }),
+            "/panel/auto" => {
+                self.app.state::<Arc<crate::coach::Watch>>().auto();
+                self.hold(|_| Ok(None))
+            }
             "/open" => crate::wallpaper::wallpaper_open_app(self.app.clone()).map(|_| json!({ "ok": true })),
             "/arrange/split" => crate::arrange::arrange(crate::arrange::Layout::Split).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/main" => crate::arrange::arrange(crate::arrange::Layout::Main).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/grid" => crate::arrange::arrange(crate::arrange::Layout::Grid).map(|n| json!({ "ok": true, "windows": n })),
             "/arrange/undo" => crate::arrange::undo().map(|n| json!({ "ok": true, "windows": n })),
             "/check" => self.check(),
-            "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
+            "/overlay" => crate::desk::toggle_overlay().map(|on| json!({ "ok": true, "on": on })),
             "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
             "/clip/stop" => crate::desk::stop_replay().map(|_| json!({ "ok": true })),
+            "/snip" => self.snip(),
             "/globe" => crate::wallpaper::wallpaper_set(self.app.clone(), !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
             "/work" => crate::desk::toggle_work(&self.work).map(|_| json!({ "ok": true })),
             _ => return None,
@@ -309,9 +471,27 @@ impl Host for App {
     }
 }
 
-/// Starts listening when a deck was set up on this PC. Otherwise does nothing.
+/// The keys the app's own window has too: the ones that only change what the mini screen shows.
+const IN_WINDOW: &[&str] = &[
+    "/panel/raid", "/panel/quests", "/panel/items", "/panel/kits", "/panel/gunsmith", "/panel/history", "/panel/net", "/panel/sys", "/panel/auto",
+    "/tarkov/map", "/tarkov/map/other", "/tarkov/zoom", "/tarkov/layer", "/tarkov/previous", "/tarkov/next", "/tarkov/wiki",
+];
+
+/// Presses a key from the app's own window. It needs no deck.
+#[tauri::command(async)]
+pub fn deck_press(host: tauri::State<'_, Arc<App>>, key: String) -> Result<Value, String> {
+    if !IN_WINDOW.contains(&key.as_str()) {
+        return Err("No such key.".into());
+    }
+    host.act(&key).unwrap_or_else(|| Err("No such key.".into()))
+}
+
+/// Gets the keys ready, and listens for a deck when one was set up on this PC.
 pub fn start(app: &AppHandle) {
     let dir = crate::app_dir(app);
+    let game = Arc::new(Mutex::new(None));
+    let host = |work| Arc::new(App { app: app.clone(), dir: dir.clone(), race: Mutex::default(), checking: AtomicBool::new(false), work, game: game.clone() });
+    app.manage(host(Vec::new()));
     let Ok(text) = std::fs::read_to_string(dir.join(SETTINGS)) else { return };
     let set: Settings = match serde_json::from_str(&text) {
         Ok(s) => s,
@@ -324,8 +504,7 @@ pub fn start(app: &AppHandle) {
         Ok(l) => l,
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
-    let game = Arc::new(Mutex::new(None));
-    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
+    let host = host(set.work);
     std::thread::spawn(move || watch_match(game));
     if set.auto_clip {
         std::thread::spawn(crate::desk::follow_games);
@@ -377,14 +556,14 @@ mod tests {
         Snapshot {
             line: Line { target: "192.0.2.1".into(), last_ms: Some(17.0), avg_ms: Some(16.0), jitter_ms: Some(1.0), loss_pct: 0.0, online: true, history: vec![Some(15.0), None, Some(17.0)] },
             cpu_pct: 10.0,
-            gpu: Some(Gpu { temp_c: 34, util_pct: 3, vram_used_gb: 2.0, vram_total_gb: 24.0 }),
+            gpu: Some(Gpu { temp_c: 34, util_pct: 3, vram_used_gb: 2.0, vram_total_gb: 24.0, power_w: None }),
             game: Some("League of Legends".into()),
             ..Default::default()
         }
     }
 
     fn state(s: &Snapshot) -> Value {
-        state_of(s, Page::Clock, Sessions { waiting: 1, working: 2, since: Some(5) }, None)
+        state_of(s, Page::Clock, None)
     }
 
     #[test]
@@ -438,38 +617,42 @@ mod tests {
     #[test]
     fn stale_snapshot_has_no_numbers() {
         let v = state(&Snapshot { age_ms: 6000, ..snap() });
-        assert!(v["ping"].is_null() && v["hw"].is_null() && v["panel"].is_null());
-        assert_eq!(v["claude"]["waiting"], 1);
-        assert!(state(&Snapshot::default())["ping"].is_null(), "nothing measured yet is not a lost echo");
+        assert!(v["hw"].is_null() && v["panel"].is_null());
     }
 
     #[test]
-    fn spike_and_loss_alert() {
-        let alert = |last, avg| {
-            let mut s = snap();
-            s.line.last_ms = last;
-            s.line.avg_ms = avg;
-            state(&s)["ping"]["alert"].clone()
-        };
-        assert_eq!(alert(Some(60.0), Some(25.0)), true);
-        assert_eq!(alert(Some(54.0), Some(25.0)), false);
-        assert_eq!(alert(None, Some(25.0)), true);
-    }
-
-    #[test]
-    fn quick_presses_step_from_the_held_page() {
-        let first = next_page(None, Page::Clock);
-        assert_eq!((first, next_page(Some(first), Page::Clock)), (Page::Net, Page::Sys));
+    fn the_page_on_screen_is_told_with_its_scene() {
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
-        assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
+        assert_eq!(v["panel"], json!({ "page": "clock", "held": true, "scene": "desk" }), "the page on screen, whatever is held");
     }
 
     #[test]
-    fn since_is_the_newest_waiting_session() {
-        let agent = |state, since| crate::home::Agent { name: "n".into(), project: "p".into(), state, said: String::new(), since };
-        let s = sessions_of(&[agent("waiting", 10), agent("waiting", 30), agent("working", 99), agent("idle", 98)]);
-        assert_eq!(s, Sessions { waiting: 2, working: 1, since: Some(30) });
-        assert_eq!(sessions_of(&[agent("working", 99)]).since, None);
+    fn hardware_key_brings_up_a_crash_first() {
+        let crash = |seen| crate::crash::Crash { game: "G".into(), at: String::new(), cause: crate::crash::Cause::Crashed, module: None, times: 1, memory: None, gpu_c: None, pinned: true, seen };
+        assert_eq!(hardware_page(None, None), Page::Sys);
+        assert_eq!(hardware_page(Some(Page::Sys), None), Page::Sys);
+        assert_eq!(hardware_page(None, Some(&crash(false))), Page::Crash);
+        assert_eq!(hardware_page(Some(Page::Crash), Some(&crash(true))), Page::Sys);
+        assert_eq!(hardware_page(Some(Page::Sys), Some(&crash(true))), Page::Crash);
+        let hw = |s: Snapshot| state(&s)["hw"].clone();
+        assert_eq!(hw(Snapshot { crash: Some(crash(false)), ..snap() })["crashed"], true);
+        assert_eq!(hw(Snapshot { commit_gb: 72.0, commit_limit_gb: 79.1, ..snap() })["low"], true);
+        assert_eq!(hw(Snapshot { commit_gb: 64.0, commit_limit_gb: 79.1, ..snap() })["low"], false);
+        assert_eq!(hw(snap())["low"], false, "not read yet");
+    }
+
+    #[test]
+    fn power_key_brings_up_a_new_chart_first() {
+        let mut v = crate::visual::Visual::default();
+        assert_eq!(power_page(None, &v), Page::Power);
+        assert_eq!(power_page(Some(Page::Power), &v), Page::Power, "no chart to go to");
+        v.start();
+        assert_eq!(power_page(None, &v), Page::Power);
+        assert_eq!(power_page(Some(Page::Power), &v), Page::Visual);
+        v.finish(Err("no".into()));
+        assert_eq!(power_page(None, &v), Page::Visual);
+        v.seen = true;
+        assert_eq!(power_page(Some(Page::Visual), &v), Page::Power);
     }
 
     #[test]

@@ -15,6 +15,7 @@
   let state = null;
   let socket = null;
   let polling = false;
+  let again = false;
 
   async function ask(path, method, timeout) {
     const stop = new AbortController();
@@ -46,17 +47,23 @@
   }
 
   /** Everything sits in the upper part: the key's frame hides the lowest quarter from the player. */
-  function draw({ icon, text, lines, alert, off }) {
+  function draw({ icon, text, lines, alert, off, on }) {
     g.fillStyle = alert ? "#fff" : "#000";
     g.fillRect(0, 0, SIZE, SIZE);
     g.textAlign = "center";
     g.textBaseline = "middle";
     const ink = alert ? "#000" : "#fff";
     const quiet = "#7a7a7a";
+    // The page on the mini screen is this key's.
+    if (on) {
+      g.fillStyle = ink;
+      g.fillRect(24, 0, SIZE - 48, 5);
+    }
     if (lines) {
-      line(lines[0], 17, 21, 600, quiet);
-      line(lines[1], 54, 44, 700, ink);
-      line(lines[2], 92, 21, 600, quiet);
+      const side = alert ? ink : quiet;
+      line(lines[0], 17, 21, 600, side);
+      line(lines[1], 54, 44, 700, off ? quiet : ink);
+      line(lines[2], 92, 21, 600, side);
       return canvas.toDataURL("image/png");
     }
     const art = Icons[icon];
@@ -77,7 +84,7 @@
 
   function render() {
     for (const [context, key] of keys) {
-      const face = Keys.face(key.kind, state, local);
+      const face = Keys.shown(key.kind, state, local);
       const drawn = JSON.stringify(face);
       if (drawn === key.drawn) continue;
       key.drawn = drawn;
@@ -88,18 +95,25 @@
   // ---------- asking and pressing ----------
 
   async function poll() {
-    if (polling || !keys.size) return;
+    if (!keys.size) return;
+    // A key pressed while an answer is on its way may not be in it.
+    if (polling) {
+      again = true;
+      return;
+    }
     polling = true;
     try {
       const answer = await ask("/state", "GET", 2000);
       state = keys.size ? answer : null;
-      // Sessions already waiting when the deck starts are not news.
-      local.seen ??= answer.claude.since ?? 0;
     } catch {
       state = null;
     }
     polling = false;
     render();
+    if (again) {
+      again = false;
+      void poll();
+    }
   }
 
   function showFor(name, value, ms) {
@@ -113,14 +127,10 @@
   }
 
   async function press(context, kind, heldMs) {
-    const path = Keys.action(kind, heldMs);
+    const path = Keys.action(kind, heldMs, state);
     if (!path || (path === "/check" && local.check === "busy")) return;
     if (path === "/check") {
       local.check = "busy";
-      render();
-    }
-    if (kind === "claude" && state?.claude.since) {
-      local.seen = Math.max(local.seen ?? 0, state.claude.since);
       render();
     }
     try {
@@ -137,7 +147,7 @@
 
   const events = {
     willAppear({ context, action }) {
-      keys.set(context, { kind: action.slice(PREFIX.length), down: 0, drawn: "" });
+      keys.set(context, { kind: action.slice(PREFIX.length), down: 0, done: false, drawn: "" });
       render();
       void poll();
     },
@@ -148,11 +158,14 @@
     },
     keyDown({ context }) {
       const key = keys.get(context);
-      if (key) key.down = Date.now();
+      if (!key) return;
+      key.down = Date.now();
+      key.done = Keys.instant(key.kind, state);
+      if (key.done) void press(context, key.kind, 0);
     },
     keyUp({ context }) {
       const key = keys.get(context);
-      if (key) void press(context, key.kind, key.down ? Date.now() - key.down : 0);
+      if (key && !key.done) void press(context, key.kind, key.down ? Date.now() - key.down : 0);
     },
   };
 
