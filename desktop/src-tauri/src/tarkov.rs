@@ -8,7 +8,8 @@
 
 use crate::panel::{Page, Panel};
 use crate::advisor;
-use crate::extracts::{ways, Listed, Output, Way};
+use crate::extracts::{merge, ways, Listed, Output, Way};
+use crate::placed::{Markers, Placed};
 use crate::loadout::{self, Kits, Store};
 use crate::position::{self, Here};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub(crate) const WIKI: &str = "https://escapefromtarkov.fandom.com/wiki/";
 /// How often the logs are read while the game runs, and how often it is looked for while it doesn't.
 const EVERY: Duration = Duration::from_secs(2);
 const IDLE_EVERY: Duration = Duration::from_secs(5);
+/// How long to spend on old logs each time, the first time they are gone through for markers.
+const MARKERS_MOST: Duration = Duration::from_millis(300);
 /// How old the kept quest data may be before it is fetched again.
 const DATA_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 /// No file the site has is near this big.
@@ -127,6 +130,8 @@ enum Quest {
 enum Event {
     /// Which character is being played: "Regular", "PvpSeason" or "Pve".
     Mode(String),
+    /// A new character was made in place of the one being played, as after a reset.
+    Made,
     /// A profile was picked, which also happens on the way back from a raid.
     Profile(String),
     /// The map being loaded, by its file. The only word on the map when the raid has no server.
@@ -170,12 +175,16 @@ fn after<'a>(line: &'a str, key: &str, end: &[char]) -> Option<&'a str> {
 }
 
 /// The log's own time, "2026-12-26 14:43:41.362", or None for a line that continues another.
-fn stamp(line: &str) -> Option<&str> {
+pub(crate) fn stamp(line: &str) -> Option<&str> {
     let t = line.split('|').next()?;
     (t.len() == 23 && t.as_bytes()[4] == b'-' && t.as_bytes()[10] == b' ').then_some(t)
 }
 
 fn event_in(line: &str) -> Option<Event> {
+    // The game's calls to its servers. Only the answer says the character is there.
+    if line.contains("|backend|") {
+        return (line.contains("<--- Response") && line.contains("/client/game/profile/create")).then_some(Event::Made);
+    }
     if let Some(mode) = after(line, "Session mode:", &[' ', '\r']) {
         return Some(Event::Mode(mode.into()));
     }
@@ -270,7 +279,7 @@ fn events_in(text: &str) -> Vec<(String, Event)> {
 fn events_of(folder: &Path) -> Vec<(String, Event)> {
     let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
     let mut files: Vec<PathBuf> = dir.flatten().map(|f| f.path()).collect();
-    files.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| ["application", "push-notifications", "network-connection"].iter().any(|k| n.contains(&format!(" {k}_")))));
+    files.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| ["application", "backend", "push-notifications", "network-connection"].iter().any(|k| n.contains(&format!(" {k}_")))));
     files.sort();
     let mut all: Vec<_> = files.iter().filter_map(|p| std::fs::read(p).ok()).flat_map(|b| events_in(&String::from_utf8_lossy(&b))).collect();
     all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -317,7 +326,7 @@ pub struct Last {
 const TRANSIT_S: i64 = 60;
 
 /// Seconds from one log time to a later one, if less than a day apart.
-fn seconds(from: &str, to: &str) -> i64 {
+pub(crate) fn seconds(from: &str, to: &str) -> i64 {
     let day = |t: &str| t.get(11..19).map_or(0, |t| t.split(':').filter_map(|n| n.parse::<i64>().ok()).fold(0, |a, n| a * 60 + n));
     (day(to) - day(from)).rem_euclid(24 * 3600)
 }
@@ -352,8 +361,8 @@ pub fn played_in(logs: &Path) -> Vec<Played> {
     Reader::default().read(logs).played.clone()
 }
 
-/// One quest message, for one character.
-type Change = (String, Quest);
+/// One quest message, for one character, and when it came.
+type Change = (String, Quest, String);
 
 #[derive(Clone, Debug, Default)]
 struct Log {
@@ -370,6 +379,8 @@ struct Log {
     joined: Option<Raid>,
     last: Option<Last>,
     quests: HashMap<String, Vec<Change>>,
+    /// Each character picked, and when.
+    modes: Vec<(String, String)>,
     /// A server is found and the raid isn't joined yet.
     found: bool,
     queue: Option<f64>,
@@ -406,7 +417,16 @@ impl Log {
 
     fn take(&mut self, at: &str, event: Event) {
         match event {
-            Event::Mode(m) => (self.mode, self.pmc) = (m, None),
+            Event::Mode(m) => {
+                self.modes.push((at.into(), m.clone()));
+                (self.mode, self.pmc) = (m, None);
+            }
+            Event::Made => {
+                // Its profile id stays the same, so this is the only word on a reset.
+                self.quests.remove(&self.mode);
+                self.sold.retain(|(_, mode, _)| *mode != self.mode);
+                self.insurance.retain(|(_, mode, _)| *mode != self.mode);
+            }
             Event::Profile(p) => {
                 self.pmc.get_or_insert(p);
                 self.found = false;
@@ -454,8 +474,14 @@ impl Log {
             Event::Queued(s) => self.queue = Some(s),
             Event::Sold(s) => self.sold.push((at.into(), self.mode.clone(), s)),
             Event::Insurance(r) => self.insurance.push((at.into(), self.mode.clone(), r)),
-            Event::Quest(id, change) => self.quests.entry(self.mode.clone()).or_default().push((id, change)),
+            Event::Quest(id, change) => self.quests.entry(self.mode.clone()).or_default().push((id, change, at.into())),
         }
+    }
+
+    /// The markers put down while a character was being played.
+    fn placed(&self, mode: &str, all: &[Placed]) -> Vec<Placed> {
+        let on = |p: &&Placed| self.modes.iter().rev().find(|(at, _)| *at <= p.at).is_some_and(|(_, m)| m == mode);
+        all.iter().filter(on).cloned().collect()
     }
 
     fn run(&mut self, folder: &Path) {
@@ -500,6 +526,8 @@ pub(crate) struct Book {
     words: HashMap<String, String>,
     items: HashMap<String, String>,
     exits: HashMap<String, Vec<Exit>>,
+    /// Everything some goal has the player mark a place with.
+    markers: HashSet<String>,
 }
 
 /// A way out of a raid.
@@ -560,7 +588,9 @@ impl Book {
         let Value::Object(tasks) = v["data"]["tasks"].take() else { return None };
         let mut items = words(items_en)?;
         items.retain(|k, _| k.ends_with(" Name"));
-        Some(Book { tasks: tasks.into_iter().collect(), words: words(tasks_en)?, items, exits: serde_json::from_str(exits).ok()? })
+        let goals = || tasks.values().flat_map(|t| t["objectives"].as_array().into_iter().flatten());
+        let markers = goals().filter_map(|o| o["markerItem"].as_str()).map(String::from).collect();
+        Some(Book { markers, tasks: tasks.into_iter().collect(), words: words(tasks_en)?, items, exits: serde_json::from_str(exits).ok()? })
     }
 
     pub(crate) fn say(&self, key: &Value) -> String {
@@ -624,6 +654,11 @@ impl Book {
         names.join(" / ") + more
     }
 
+    /// Whether a goal is done by putting a marker down. Some that ask to leave a thing mean one too.
+    fn marks(&self, goal: &Value) -> bool {
+        goal["type"] == "mark" || (goal["type"] == "plantItem" && ids(&goal["items"]).any(|i| self.markers.contains(i)))
+    }
+
     /// How many quests come after this one, however far down the line.
     fn leads_to(&self, id: &str) -> usize {
         let mut seen = HashSet::from([id]);
@@ -639,14 +674,16 @@ impl Book {
         seen.len() - 1
     }
 
-    /// The quests still active after these messages, oldest first.
-    fn active(&self, changes: &[Change]) -> Vec<&Value> {
+    /// The quests still active after these messages, oldest first, and how many more the public data
+    /// doesn't have.
+    fn active(&self, changes: &[Change]) -> (Vec<&Value>, usize) {
         let mut now: BTreeMap<&str, (usize, Quest)> = BTreeMap::new();
-        for (i, (id, change)) in changes.iter().enumerate() {
+        for (i, (id, change, _)) in changes.iter().enumerate() {
             let known = self.tasks.get(id);
             let again = *change == Quest::Started && now.get(id.as_str()).is_some_and(|(_, was)| *was == Quest::Finished);
             if again && known.is_some_and(|t| t["restartable"] != true) {
-                // Nothing finished starts again on the same character: it was reset.
+                // Nothing finished starts again on the same character: it was reset, in a run whose
+                // log of that is gone.
                 now.clear();
             }
             now.insert(id, (i, *change));
@@ -661,7 +698,9 @@ impl Book {
             .collect();
         let mut left: Vec<_> = now.into_iter().filter(|(id, (_, state))| *state == Quest::Started && !done.contains(id)).collect();
         left.sort_by_key(|(_, (i, _))| *i);
-        left.into_iter().filter_map(|(id, _)| self.tasks.get(id)).collect()
+        let known: Vec<&Value> = left.iter().filter_map(|(id, _)| self.tasks.get(*id)).collect();
+        let unknown = left.len() - known.len();
+        (known, unknown)
     }
 }
 
@@ -669,7 +708,7 @@ impl Book {
 pub struct Goal {
     pub quest: String,
     pub text: String,
-    /// How many times, in all. The logs don't say how many are done.
+    /// How many times, in all. The logs don't say how many of them are done.
     pub count: u64,
     /// The maps it can be done on. Empty means any.
     pub maps: Vec<String>,
@@ -724,8 +763,12 @@ pub struct Active {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Needs {
     pub quests: Vec<Active>,
+    /// Active quests the public data doesn't have yet, as after a patch. Nothing else is known of them.
+    pub unknown: usize,
     /// What there is to do in a raid. Handing things over happens outside one, so it isn't here.
     pub goals: Vec<Goal>,
+    /// Those the logs show are done.
+    pub done: Vec<Goal>,
     pub items: Vec<Item>,
     /// The raids that would move these quests the most, the next one first.
     pub plan: Vec<advisor::Step>,
@@ -737,9 +780,44 @@ fn capital(s: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
-fn needs(book: &Book, changes: &[Change]) -> Needs {
-    let active = book.active(changes);
-    let mut out = Needs { exits: book.exits.clone(), ..Needs::default() };
+/// The ids of the goals these markers have done. Only a marker is ever logged as it goes down, so
+/// the goals that ask for one are the only ones it can be known of. A quest started again needs
+/// its markers again, and one that two goals could have wanted counts for neither, as the log
+/// doesn't say which the player picked.
+fn done(book: &Book, changes: &[Change], placed: &[Placed]) -> HashSet<String> {
+    // Each goal's quest, and when it was marked.
+    let mut done: HashMap<&str, (&str, &str)> = HashMap::new();
+    let forget = |done: &mut HashMap<&str, (&str, &str)>, changes: &[Change]| {
+        done.retain(|_, (quest, at)| !changes.iter().any(|(id, change, when)| id == quest && *change == Quest::Started && when.as_str() > *at));
+    };
+    for p in placed {
+        let before = &changes[..changes.partition_point(|(.., at)| *at <= p.at)];
+        forget(&mut done, before);
+        let mut wanted = Vec::new();
+        for task in book.active(before).0 {
+            for o in task["objectives"].as_array().into_iter().flatten().filter(|o| book.marks(o)) {
+                let here = o["zones"].as_array().into_iter().flatten().any(|z| p.zones.iter().any(|m| z["id"] == **m));
+                if let (true, Some(quest), Some(goal)) = (here, task["id"].as_str(), o["id"].as_str().filter(|g| !done.contains_key(g))) {
+                    wanted.push((quest, goal, o));
+                }
+            }
+        }
+        if let [(quest, goal, o)] = wanted[..] {
+            // What is to be done in one raid is undone by leaving it.
+            if o["count"].as_u64().unwrap_or(1) == 1 && !book.say(&o["description"]).to_lowercase().contains("one raid") {
+                done.insert(goal, (quest, &p.at));
+            }
+        }
+    }
+    forget(&mut done, changes);
+    done.into_keys().map(String::from).collect()
+}
+
+/// What the active quests ask for. `done` are the goals known to be done, and `map` is the raid's
+/// while one is on: what is worth most on it then comes first.
+fn needs(book: &Book, changes: &[Change], done: &HashSet<String>, map: Option<&str>) -> Needs {
+    let (active, unknown) = book.active(changes);
+    let mut out = Needs { unknown, exits: book.exits.clone(), ..Needs::default() };
     let mut quests = Vec::new();
     for task in active {
         let quest = book.say(&task["name"]);
@@ -757,6 +835,17 @@ fn needs(book: &Book, changes: &[Change]) -> Needs {
         for o in &goals {
             let kind = o["type"].as_str().unwrap_or_default();
             let text = book.say(&o["description"]);
+            let mut maps: Vec<String> = Vec::new();
+            for name in ids(&o["maps"]).filter_map(map_named) {
+                if !maps.iter().any(|m| m == name) {
+                    maps.push(name.into());
+                }
+            }
+            let goal = Goal { quest: quest.clone(), text: text.clone(), count: o["count"].as_u64().unwrap_or(1), maps: maps.clone(), spots: spots(o) };
+            if o["id"].as_str().is_some_and(|id| done.contains(id)) {
+                out.done.push(goal);
+                continue;
+            }
             let all: Vec<&str> = if kind == "mark" { o["markerItem"].as_str().into_iter().collect() } else { ids(&o["items"]).collect() };
             let wanted = matches!(kind, "giveItem" | "plantItem" | "mark") || (kind == "findItem" && !handed.contains(&&o["items"]));
             if wanted && !all.is_empty() {
@@ -770,31 +859,32 @@ fn needs(book: &Book, changes: &[Change]) -> Needs {
             if matches!(kind, "giveItem" | "giveQuestItem" | "findItem" | "sellItem" | "traderLevel" | "traderStanding" | "skill" | "experience" | "taskStatus" | "globalVariable" | "dialogue") {
                 continue;
             }
-            let mut maps: Vec<String> = Vec::new();
-            for name in ids(&o["maps"]).filter_map(map_named) {
-                if !maps.iter().any(|m| m == name) {
-                    maps.push(name.into());
-                }
-            }
             // One key of each list opens it. What is planted or marked with is brought too.
             let keys = o["requiredKeys"].as_array().into_iter().flatten().filter_map(|any| ids(any).next());
             let left = all.iter().copied().take(usize::from(matches!(kind, "plantItem" | "mark")));
             work.tasks.push(advisor::Task {
-                text: text.clone(),
-                count: o["count"].as_u64().unwrap_or(1),
+                text,
+                count: goal.count,
                 kind: match kind {
                     "shoot" => advisor::Kind::Kill,
                     "extract" => advisor::Kind::Extract,
                     _ => advisor::Kind::Other,
                 },
-                maps: maps.clone(),
+                maps,
                 bring: keys.chain(left).map(|id| book.name(id).to_string()).collect(),
             });
-            out.goals.push(Goal { quest: quest.clone(), text, count: o["count"].as_u64().unwrap_or(1), maps, spots: spots(o) });
+            out.goals.push(goal);
         }
         quests.push(work);
     }
     out.plan = advisor::plan(&quests);
+    if let Some(map) = map {
+        // The goals of the map, then those for any, then the rest. Even ones stay as they were.
+        let place = |g: &Goal| if g.maps.iter().any(|m| m == map) { 0 } else if g.maps.is_empty() { 1 } else { 2 };
+        let mut goals: Vec<(Goal, f64)> = out.goals.into_iter().zip(advisor::values(&quests, map)).collect();
+        goals.sort_by(|(a, x), (b, y)| place(a).cmp(&place(b)).then(y.total_cmp(x)));
+        out.goals = goals.into_iter().map(|(g, _)| g).collect();
+    }
     out
 }
 
@@ -868,8 +958,6 @@ fn book(dir: &Path, mode: &str) -> Option<Book> {
         None => kept(),
     }
 }
-
-// ---------- while the game runs ----------
 
 // ---------- news and history ----------
 
@@ -1162,108 +1250,82 @@ impl Tarkov {
     }
 }
 
-/// What the deck and the mini screen read. None while the game isn't running. Beside it, how far the
-/// player has looked at the news, every raid in the logs, kept after the game closes, and the list
-/// of extracts read last, with when its raid began.
+/// What the deck and the mini screen read.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>, Mutex<Option<(String, Vec<Listed>)>>);
+pub struct Watch {
+    /// None while the game isn't running.
+    now: Mutex<Option<Tarkov>>,
+    /// How far the player has looked at the news.
+    marks: Mutex<Option<Marks>>,
+    /// Every raid in the logs, kept after the game closes.
+    played: Mutex<Vec<Played>>,
+    /// The list of extracts as read so far, with when its raid began.
+    extracts: Mutex<Option<(String, Vec<Listed>)>>,
+}
 
 impl Watch {
     pub fn now(&self) -> Option<Tarkov> {
-        self.0.lock().ok()?.clone()
+        self.now.lock().ok()?.clone()
     }
 
     pub fn played(&self) -> Vec<Played> {
-        self.2.lock().map(|p| p.clone()).unwrap_or_default()
+        self.played.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    /// Reads the game's list of extracts off the screen, for the raid that is on. Says whether the
-    /// list was up.
-    pub fn read_extracts(&self) -> Result<bool, String> {
-        let since = self.now().and_then(|t| t.raid?.since).ok_or("No raid is on.")?;
-        let Some(names) = crate::extracts::look()? else { return Ok(false) };
-        *self.3.lock().map_err(|e| e.to_string())? = Some((since, names));
-        Ok(true)
+    /// Reads the game's list of extracts from a screenshot the player took in the raid that began then,
+    /// and logs what came of it. Says whether there is more to show.
+    fn read_extracts(&self, since: &str, shot: &Path, log: &Path) -> bool {
+        let read = crate::extracts::read(shot);
+        let kept = matches!(&read, Ok(Some(names)) if self.keep(since, names.clone()));
+        let said = match &read {
+            Ok(Some(names)) => format!("read {} names, {} known", names.len(), self.extracts(Some(since)).map_or(0, |n| n.len())),
+            Ok(None) => "no list in the screenshot".into(),
+            Err(e) => e.clone(),
+        };
+        let before = std::fs::read_to_string(log).unwrap_or_default();
+        let mut lines: Vec<&str> = before.lines().collect();
+        lines.drain(..lines.len().saturating_sub(49));
+        let line = format!("raid {since}, at {}: {said}", crate::geoip::now_secs());
+        lines.push(&line);
+        let _ = std::fs::write(log, lines.join("\n") + "\n");
+        kept
     }
 
-    /// Reads the list for a raid as it comes up by itself, and again each time the player brings it
-    /// up, since an exit can close, until the raid is over. Each try is logged. `fresh` is false
-    /// for a raid that was on already when the app started.
-    #[cfg(windows)]
-    fn sync_extracts(&self, since: &str, fresh: bool, log: &Path) {
-        let on = || self.now().and_then(|t| t.raid?.since).as_deref() == Some(since);
-        let note = |what: &str| {
-            let kept = std::fs::read_to_string(log).unwrap_or_default();
-            let mut lines: Vec<&str> = kept.lines().collect();
-            lines.drain(..lines.len().saturating_sub(49));
-            let line = format!("raid {since}, at {}: {what}", crate::geoip::now_secs());
-            lines.push(&line);
-            let _ = std::fs::write(log, lines.join("\n") + "\n");
-        };
-        let read = |when: &str| {
-            let done = self.read_extracts();
-            let said = match &done {
-                Ok(true) => format!("read {} names", self.extracts(Some(since)).map_or(0, |n| n.len())),
-                Ok(false) => "the list wasn't up".into(),
-                Err(e) => e.clone(),
-            };
-            note(&format!("{when}, {said}"));
-            done == Ok(true)
-        };
-        // The list fills in line by line, so it is read until it has stopped growing.
-        let mut most: Option<Vec<Listed>> = None;
-        for _ in 0..if fresh { 4 } else { 0 } {
-            if !on() {
-                break;
-            }
-            let found = read("as it began").then(|| self.extracts(Some(since))).flatten();
-            let grew = found.as_ref().map_or(0, Vec::len) > most.as_ref().map_or(0, Vec::len);
-            if grew {
-                most = found;
-            } else if most.is_some() {
-                break;
-            }
-            std::thread::sleep(EVERY);
+    /// Puts a reading with the ones before it in the same raid. One name alone doesn't start a list:
+    /// the compass has an exit's code too, and any words after it would pass for that exit's name.
+    fn keep(&self, since: &str, names: Vec<Listed>) -> bool {
+        let before = self.extracts(Some(since)).unwrap_or_default();
+        if before.is_empty() && names.len() < 2 {
+            return false;
         }
-        if let (Some(names), Ok(mut kept)) = (most, self.3.lock()) {
-            *kept = Some((since.into(), names));
-        }
-        note("listening for its key");
-        while crate::extracts::wait_for_key(on) {
-            // It takes a moment to come up.
-            std::thread::sleep(Duration::from_millis(800));
-            if !read("on its key") {
-                // Asked again at once, the NVIDIA app takes none.
-                std::thread::sleep(EVERY);
-                read("on its key, again");
-            }
-        }
+        let Ok(mut kept) = self.extracts.lock() else { return false };
+        *kept = Some((since.into(), merge(&before, names)));
+        true
     }
 
     /// The list read for the raid that began then.
     fn extracts(&self, since: Option<&str>) -> Option<Vec<Listed>> {
-        self.3.lock().ok()?.as_ref().filter(|(at, _)| Some(at.as_str()) == since).map(|(_, names)| names.clone())
+        self.extracts.lock().ok()?.as_ref().filter(|(at, _)| Some(at.as_str()) == since).map(|(_, names)| names.clone())
     }
 
     /// Takes a deck key's press and says which page shows the result.
     pub fn press(&self, key: Key, page: Page) -> Result<Page, String> {
-        let mut now = self.0.lock().map_err(|e| e.to_string())?;
+        let mut now = self.now.lock().map_err(|e| e.to_string())?;
         let t = now.as_mut().ok_or("Tarkov isn't running.")?;
         let (view, page) = t.press(key, page).ok_or("No quest to show.")?;
         t.view = view;
         Ok(page)
     }
 
-    /// Puts new readings in, keeping what the keys picked. A new raid moves the map page to its map.
     /// The Items key: what is there now has been seen, or with `clear`, dealt with.
     pub fn looked(&self, clear: bool) -> Result<(), String> {
-        let mut now = self.0.lock().map_err(|e| e.to_string())?;
+        let mut now = self.now.lock().map_err(|e| e.to_string())?;
         let t = now.as_mut().ok_or("Tarkov isn't running.")?;
         t.news.fresh = None;
         if clear {
             t.news = News::default();
         }
-        if let Some(m) = self.1.lock().map_err(|e| e.to_string())?.as_mut() {
+        if let Some(m) = self.marks.lock().map_err(|e| e.to_string())?.as_mut() {
             m.seen = SEEN_ALL.into();
             if clear {
                 m.cleared = SEEN_ALL.into();
@@ -1275,7 +1337,7 @@ impl Watch {
     /// The marks, with a key press turned into the time of the newest thing it covered. The first
     /// time ever, everything already in the logs is old news. Says whether they changed.
     fn marks(&self, newest: &str) -> (Marks, bool) {
-        let Ok(mut marks) = self.1.lock() else { return (Marks::default(), false) };
+        let Ok(mut marks) = self.marks.lock() else { return (Marks::default(), false) };
         let before = marks.clone();
         let m = marks.get_or_insert_with(|| Marks { seen: SEEN_ALL.into(), cleared: SEEN_ALL.into() });
         for at in [&mut m.seen, &mut m.cleared] {
@@ -1286,10 +1348,11 @@ impl Watch {
         (m.clone(), before.as_ref() != Some(&*m))
     }
 
+    /// Puts new readings in, keeping what the keys picked. A new raid moves the map page to its map.
     /// Answers whether a raid just ended.
     fn put(&self, r: Reading) -> bool {
         let Reading { raid, last, needs, found, news, history, kits, ways, listed, trail } = r;
-        let Ok(mut now) = self.0.lock() else { return false };
+        let Ok(mut now) = self.now.lock() else { return false };
         let (mut view, before, was) = now.take().map_or_else(Default::default, |t| (t.view, t.raid, t.trail));
         let ended = raid.is_none() && before.is_some();
         if let Some(r) = raid.as_ref().filter(|r| before.as_ref().is_none_or(|b| b.map != r.map)) {
@@ -1356,6 +1419,8 @@ pub async fn tarkov_picture(app: AppHandle, name: String) -> Result<tauri::ipc::
 /// Stands for "everything so far" until the logs say what the newest thing is.
 const SEEN_ALL: &str = "all";
 
+// ---------- while the game runs ----------
+
 /// Stops holding one of Tarkov's pages, and says which. Another page someone holds stays.
 fn let_go(panel: &Panel) -> Option<Page> {
     let mut hold = panel.hold.lock().ok()?;
@@ -1371,39 +1436,39 @@ fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: im
     let mut books: HashMap<&'static str, Book> = HashMap::new();
     let mut retry: Option<std::time::Instant> = None;
     let kept = dir.join("marks.json");
-    if let Ok(mut m) = watch.1.lock() {
+    if let Ok(mut m) = watch.marks.lock() {
         *m = std::fs::read_to_string(&kept).ok().and_then(|t| serde_json::from_str(&t).ok());
     }
     // The page let go when the last raid ended, to bring back if that was only a change of map.
     let mut held: Option<Page> = None;
     let mut raiding = false;
-    let shots = position::folder();
+    let folder = position::folder();
     let mut output = Output::default();
-    // When the raid that is on began.
-    let mut began: Option<String> = None;
-    let mut first = true;
-    // How many screenshots the raid had.
-    let mut been = 0;
+    let mut markers = Markers::load(dir.join("markers.json"));
+    // How many screenshots the raid had, and whether the last of them changed the extracts.
+    let (mut been, mut found) = (0, false);
     loop {
         let logs = crate::panel::program_path(GAME).and_then(|exe| Some(Path::new(&exe).parent()?.join("Logs")));
         let Some(logs) = logs else {
-            let was = watch.0.lock().ok().and_then(|mut w| w.take());
+            let was = watch.now.lock().ok().and_then(|mut w| w.take());
             if was.is_some() {
                 // Its pages are gone, so a deck key can't go on holding one.
                 let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
                 store.read_kits(dir);
-                (output, began, first) = (Output::default(), None, false);
+                output = Output::default();
             }
             std::thread::sleep(IDLE_EVERY);
             continue;
         };
         let log = reader.read(&logs);
         let mode = mode_path(&log.mode);
-        if let Some(run) = runs(&logs).pop() {
-            output.follow(&run);
+        let all = runs(&logs);
+        if let Some(run) = all.last() {
+            output.follow(run);
         }
+        markers.follow(&all, MARKERS_MOST);
         let since = log.raid.as_ref().and_then(|r| r.since.clone());
         // The two lines are written in the same moment, in either order.
         let granted = output.granted.as_ref().filter(|(at, _)| since.as_ref().is_some_and(|s| at >= s || seconds(at, s) < 10)).map_or(&[][..], |(_, ids)| ids);
@@ -1416,20 +1481,22 @@ fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: im
             }
         }
         // Asked before the names are read, so one saved meanwhile is not missed.
-        let seen = shots.as_deref().and_then(position::changed);
-        let trail = since.as_deref().zip(shots.as_deref()).map_or_else(Vec::new, |(since, dir)| position::trail(dir, since));
+        let seen = folder.as_deref().and_then(position::changed);
+        let shots = since.as_deref().zip(folder.as_deref()).map_or_else(Vec::new, |(since, dir)| position::shots(dir, since));
+        let trail: Vec<Here> = shots.iter().map(|(_, here)| *here).collect();
         let past = history(&log.played);
-        if let Ok(mut p) = watch.2.lock().map_err(drop) {
+        if let Ok(mut p) = watch.played.lock().map_err(drop) {
             if p.last() != log.played.last() || p.len() != log.played.len() {
                 p.clone_from(&log.played);
             }
         }
+        let placed = log.placed(&log.mode, &markers.all());
         let mut show = |book: Option<&Book>| {
             let changes = log.quests.get(&log.mode).map_or(&[][..], Vec::as_slice);
             let news = log.news(&marks, crate::geoip::now_secs(), |id| book.map_or_else(|| "Item".into(), |b| b.name(id).into()));
             let ways = log.raid.as_ref().zip(book).and_then(|(r, b)| Some(ways(b.exits.get(&r.map)?, r.scav, log.mode == "PvpSeason", granted, list.as_deref()))).unwrap_or_default();
-            let needs = book.map(|b| needs(b, changes));
-            let on = book.map_or_else(Vec::new, |b| b.active(changes));
+            let needs = book.map(|b| needs(b, changes, &done(b, changes, &placed), log.raid.as_ref().map(|r| r.map.as_str())));
+            let on = book.map_or_else(Vec::new, |b| b.active(changes).0);
             // Between raids, the kit for the raid to play next.
             let map = log.raid.as_ref().map(|r| &r.map).or_else(|| Some(&needs.as_ref()?.plan.first()?.map));
             let kits = book.map(|b| loadout::choose(store.kits(), b, &on, map.map(String::as_str))).unwrap_or_default();
@@ -1465,21 +1532,18 @@ fn follow(watch: &Arc<Watch>, store: &Store, panel: &Panel, dir: &Path, look: im
             }
         }
         raiding = log.raid.is_some();
-        if began != since {
-            began.clone_from(&since);
-            #[cfg(windows)]
-            if let Some(since) = since {
-                let (watch, log) = (watch.clone(), dir.join("extracts.log"));
-                std::thread::spawn(move || watch.sync_extracts(&since, !first, &log));
-            }
-        }
-        first = false;
-        if trail.len() > been {
+        if trail.len() > been || found {
             // The mini screen would ask by itself only once a second.
             look();
         }
-        been = trail.len();
-        match shots.as_deref().filter(|_| raiding) {
+        // The place shows first, since reading the picture takes a moment.
+        let new = shots.get(been..).unwrap_or_default();
+        found = since.as_deref().is_some_and(|since| new.iter().fold(false, |found, (shot, _)| watch.read_extracts(since, shot, &dir.join("extracts.log")) || found));
+        been = shots.len();
+        if found {
+            continue;
+        }
+        match folder.as_deref().filter(|_| raiding) {
             Some(dir) => position::wait(dir, seen, EVERY),
             None => std::thread::sleep(EVERY),
         }
@@ -1632,6 +1696,19 @@ mod tests {
     }
 
     #[test]
+    fn a_raids_extracts_add_up_and_the_next_raid_starts_over() {
+        let list = |n: usize| (0..n).map(|i| Listed::for_test(&format!("Exit {}", "abcdefghijk".repeat(i + 1)))).collect::<Vec<_>>();
+        let w = Watch::default();
+        let known = |since: &str| w.extracts(Some(since)).map_or(0, |n| n.len());
+        for (n, all) in [(1, 0), (8, 8), (11, 11), (1, 11), (11, 11)] {
+            assert_eq!(w.keep("t1", list(n)), all > 0);
+            assert_eq!(known("t1"), all);
+        }
+        assert!(w.keep("t2", list(2)));
+        assert_eq!((known("t1"), known("t2")), (0, 2));
+    }
+
+    #[test]
     fn marks_start_at_now_and_follow_the_key() {
         let w = Watch::default();
         assert_eq!(w.marks("t5"), (Marks { seen: "t5".into(), cleared: "t5".into() }, true), "what was there before is old news");
@@ -1682,11 +1759,15 @@ mod tests {
         Book::parse(tasks, en, r#"{"data":{"i1 Name":"Salewa","i1 ShortName":"S","i2 Name":"Water","i3 Name":"Marker"}}"#, "{}").unwrap()
     }
     fn changes(all: &[(&str, Quest)]) -> Vec<Change> {
-        all.iter().map(|(id, q)| (id.to_string(), *q)).collect()
+        all.iter().map(|(id, q)| (id.to_string(), *q, String::new())).collect()
+    }
+    /// With nothing marked and no raid on.
+    fn needs(book: &Book, changes: &[Change]) -> Needs {
+        super::needs(book, changes, &HashSet::new(), None)
     }
     fn active(all: &[(&str, Quest)]) -> Vec<String> {
         let b = a_book();
-        b.active(&changes(all)).iter().map(|t| b.say(&t["name"])).collect()
+        b.active(&changes(all)).0.iter().map(|t| b.say(&t["name"])).collect()
     }
 
     #[test]
@@ -1698,6 +1779,9 @@ mod tests {
         assert_eq!(active(&[("q3", Started), ("q3", Finished), ("q3", Started)]), ["Third"], "this one repeats");
         assert_eq!(active(&[("q2", Started), ("q1", Finished), ("q1", Started)]), ["First"], "a reset character");
         assert_eq!(active(&[("unknown", Started)]), [""; 0]);
+        let unknown = |all: &[(&str, Quest)]| a_book().active(&changes(all)).1;
+        assert_eq!(unknown(&[("q1", Started), ("new", Started), ("new", Started), ("newer", Started)]), 2, "started again is still one");
+        assert_eq!(unknown(&[("new", Started), ("newer", Started), ("new", Finished), ("newer", Failed)]), 0);
     }
 
     #[test]
@@ -1710,6 +1794,98 @@ mod tests {
         let two = needs(&a_book(), &changes(&[("q2", Quest::Started)]));
         assert_eq!((two.goals[0].count, two.goals[0].maps.len()), (10, 0), "ten, anywhere");
         assert_eq!(two.goals[1].maps, ["Ground Zero"], "both versions of a map are one map");
+    }
+
+    const WOODS: &str = "5704e3c2d2720bac5b8b4567";
+    const SHORE: &str = "5704e554d2720bac5b8b456e";
+
+    /// Quests that ask for markers: "two" for two of them, "same" for one at a place of "two"'s,
+    /// "raid" in one raid, and "plant" for a marker and some water to leave.
+    fn marks_book() -> Book {
+        let mark = |id: &str, zone: &str, map: &str| format!(r#"{{"id":"{id}","type":"mark","description":"{id}","count":1,"markerItem":"i3","maps":["{map}"],"zones":[{{"id":"{zone}","map":"{map}","position":{{"x":1,"y":2,"z":3}}}}]}}"#);
+        let plant = |id: &str, zone: &str, item: &str| format!(r#"{{"id":"{id}","type":"plantItem","description":"{id}","count":1,"items":["{item}"],"maps":["{WOODS}"],"zones":[{{"id":"{zone}"}}]}}"#);
+        let quest = |id: &str, goals: &[String]| format!(r#""{id}":{{"id":"{id}","name":"{id}","restartable":false,"taskRequirements":[],"objectives":[{}]}}"#, goals.join(","));
+        let all = [
+            quest("two", &[mark("two-1", "z1", WOODS), mark("two-2", "z2", SHORE)]),
+            quest("same", &[mark("same-1", "z1", WOODS)]),
+            quest("raid", &[mark("raid-1", "z3", WOODS), mark("raid-2", "z4", WOODS)]),
+            quest("plant", &[plant("plant-1", "z5", "i3"), plant("plant-2", "z6", "i2")]),
+        ];
+        Book::parse(&format!(r#"{{"data":{{"tasks":{{{}}}}}}}"#, all.join(",")), r#"{"data":{"raid-1":"Mark it (In one raid)"}}"#, r#"{"data":{"i2 Name":"Water","i3 Name":"Marker"}}"#, "{}").unwrap()
+    }
+    /// The goals done, after quests changed and markers went down, each with its hour.
+    fn done_after(quests: &[(u32, &str, Quest)], marked: &[(u32, &str)]) -> Vec<String> {
+        let at = |hour: &u32| format!("2026-12-08T{hour:02}:00:00.000");
+        let changes: Vec<Change> = quests.iter().map(|(h, id, q)| (id.to_string(), *q, at(h))).collect();
+        let placed: Vec<Placed> = marked.iter().map(|(h, z)| Placed { at: at(h), zones: vec![z.to_string()] }).collect();
+        let mut all: Vec<String> = done(&marks_book(), &changes, &placed).into_iter().collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn a_goal_is_done_once_its_place_is_marked() {
+        use Quest::*;
+        assert_eq!(done_after(&[(1, "two", Started)], &[(2, "z1")]), ["two-1"]);
+        assert_eq!(done_after(&[(1, "two", Started)], &[(2, "z1"), (3, "z2")]), ["two-1", "two-2"]);
+        assert_eq!(done_after(&[(1, "plant", Started)], &[(2, "z5"), (3, "z6")]), ["plant-1"], "only a marker is logged as one");
+    }
+
+    #[test]
+    fn a_marker_from_before_the_quest_started_again_does_not_count() {
+        use Quest::*;
+        assert!(done_after(&[(2, "two", Started)], &[(1, "z1")]).is_empty());
+        assert!(done_after(&[(1, "two", Started), (3, "two", Failed), (4, "two", Started)], &[(2, "z1")]).is_empty());
+        assert_eq!(done_after(&[(1, "two", Started), (3, "two", Failed), (4, "two", Started)], &[(2, "z1"), (5, "z1")]), ["two-1"]);
+    }
+
+    #[test]
+    fn a_marker_two_quests_could_have_wanted_counts_for_neither() {
+        use Quest::*;
+        assert!(done_after(&[(1, "two", Started), (1, "same", Started)], &[(2, "z1")]).is_empty());
+        assert_eq!(done_after(&[(1, "two", Started), (3, "same", Started)], &[(2, "z1")]), ["two-1"], "the other came later");
+        assert_eq!(done_after(&[(1, "two", Started), (3, "same", Started)], &[(2, "z1"), (4, "z1")]), ["same-1", "two-1"], "the first has its own already");
+    }
+
+    #[test]
+    fn a_goal_for_one_raid_is_never_taken_as_done() {
+        assert!(done_after(&[(1, "raid", Quest::Started)], &[(2, "z3")]).is_empty());
+    }
+
+    #[test]
+    fn a_goal_done_leaves_the_plan_and_the_shopping() {
+        let (book, all) = (marks_book(), changes(&[("two", Quest::Started)]));
+        let n = super::needs(&book, &all, &HashSet::from(["two-1".to_string()]), None);
+        assert_eq!(n.quests.len(), 1);
+        assert_eq!(n.goals.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(), ["two-2"]);
+        assert_eq!(n.done.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(), ["two-1"]);
+        assert_eq!(n.items[0].count, 1, "one marker left to bring");
+        assert_eq!(n.plan.iter().map(|s| s.map.as_str()).collect::<Vec<_>>(), ["Shoreline"]);
+        let n = super::needs(&book, &all, &HashSet::from(["two-1".to_string(), "two-2".to_string()]), None);
+        assert!(n.goals.is_empty() && n.plan.is_empty() && n.items.is_empty());
+        assert_eq!((n.quests.len(), n.done.len()), (1, 2), "still active until it is handed in");
+    }
+
+    #[test]
+    fn in_a_raid_the_goals_worth_most_there_come_first() {
+        let book = a_book();
+        let all = changes(&[("q2", Quest::Started), ("q3", Quest::Started)]);
+        let quests = |map| super::needs(&book, &all, &HashSet::new(), map).goals.into_iter().map(|g| g.text).collect::<Vec<_>>();
+        assert_eq!(quests(None), ["Eliminate Scavs", "Survive", "Plant it"], "as they were taken on");
+        assert_eq!(quests(Some("Woods")), ["Plant it", "Eliminate Scavs", "Survive"], "this map, then any map, then the rest");
+        assert_eq!(quests(Some("Ground Zero"))[0], "Survive");
+        // Marking one spot of two is half a quest. Marking the only one finishes it.
+        let all = changes(&[("two", Quest::Started), ("same", Quest::Started)]);
+        let n = super::needs(&marks_book(), &all, &HashSet::new(), Some("Woods"));
+        assert_eq!(n.goals.iter().map(|g| g.text.as_str()).collect::<Vec<_>>(), ["same-1", "two-1", "two-2"]);
+    }
+
+    #[test]
+    fn a_marker_counts_for_the_character_that_was_on() {
+        let l = log(&(line("10:00:00", "Session mode: Regular") + &line("11:00:00", "Session mode: PvpSeason") + &line("12:00:00", "Session mode: Regular")));
+        let placed = ["09:00", "10:30", "11:30", "12:30"].map(|t| Placed { at: format!("2026-12-08T{t}:00.000"), zones: vec![] });
+        assert_eq!(l.placed("Regular", &placed).iter().map(|p| &p.at[11..16]).collect::<Vec<_>>(), ["10:30", "12:30"]);
+        assert_eq!(l.placed("PvpSeason", &placed).len(), 1);
     }
 
     #[test]
@@ -1734,9 +1910,9 @@ mod tests {
             let file = std::fs::File::create(dir.join(format!("2026-12-08[19-{minute}]_{x}, 2, 3_0, 0, 0, 1_9.90 (0).png"))).unwrap();
             file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
         }
-        let trail = position::trail(&dir, &since);
+        let trail = position::shots(&dir, &since);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(trail, [Here { x: 2.0, y: 2.0, z: 3.0, turn: 0.0 }]);
+        assert_eq!(trail, [(dir.join("2026-12-08[19-33]_2, 2, 3_0, 0, 0, 1_9.90 (0).png"), Here { x: 2.0, y: 2.0, z: 3.0, turn: 0.0 })]);
     }
 
     #[test]
@@ -1867,6 +2043,44 @@ mod tests {
         assert_eq!((l.quests["Regular"].len(), l.quests["PvpSeason"][0].0.as_str()), (1, "q2"));
     }
 
+    /// The game's answer when a character has been made.
+    fn made(time: &str) -> String {
+        format!("2026-12-08 {time}.000|1.4|Info|backend|<--- Response HTTPS, id [45]: URL: https://gw.example/client/game/profile/create, DownloadSeconds: 2.583, responseText: \n")
+    }
+
+    #[test]
+    fn a_new_character_starts_with_nothing_from_the_old_one() {
+        let sale = |time: &str| letter(time, 4, r#""systemData":{"soldItem":"i1","itemCount":1},"items":{"data":[]}"#);
+        let back = |time: &str| letter(time, 8, r#""systemData":{"location":"Woods"},"items":{"data":[{"slotId":"main"}]}"#);
+        let old = |mode, h| line(&format!("{h}:00:00"), &format!("Session mode: {mode}")) + &message(&format!("{h}:00:01"), 10, "q1") + &sale(&format!("{h}:00:02")) + &back(&format!("{h}:00:03"));
+        let before = old("Regular", "10") + &old("PvpSeason", "11");
+        let l = log(&(before.clone() + &made("12:00:00")));
+        assert_eq!(l.quests.keys().collect::<Vec<_>>(), ["Regular"], "only the character that was made again");
+        assert_eq!((l.sold.len(), l.insurance.len()), (1, 1));
+        assert_eq!((l.sold[0].1.as_str(), l.insurance[0].1.as_str()), ("Regular", "Regular"));
+        let l = log(&(before.clone() + &made("12:00:00") + &message("12:05:00", 10, "q3")));
+        assert_eq!(l.quests["PvpSeason"].iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["q3"]);
+        // Asking for one, or for its name, makes none.
+        for not in [made("12:00:00").replace("<--- Response", "---> Request"), made("12:00:00").replace("create", "nickname/validate")] {
+            assert_eq!(log(&(before.clone() + &not)).quests["PvpSeason"].len(), 1, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_new_character_is_read_from_its_own_file() {
+        let dir = std::env::temp_dir().join(format!("rd-tarkov-made-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |kind: &str, text: String| std::fs::write(dir.join(format!("log_1 {kind}_000.log")), text).unwrap();
+        put("application", line("10:00:00", "Session mode: PvpSeason"));
+        put("push-notifications", message("10:00:01", 10, "q1") + &message("12:05:00", 10, "q3"));
+        // Nothing else in that file is taken for an event.
+        put("backend", line("09:00:00", "Session mode: Regular").replace("application", "backend") + &made("12:00:00"));
+        let mut l = Log::default();
+        l.run(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((l.mode.as_str(), l.quests["PvpSeason"].len(), l.quests["PvpSeason"][0].0.as_str()), ("PvpSeason", 1, "q3"));
+    }
+
     #[test]
     fn runs_sort_by_time_not_by_name() {
         let mut all = ["log_2026.08.31_18-49-02_1.1.0.1", "log_2026.08.31_9-10-04_1.1.0.1", "log_2026.12.01_0-05-00_1.3"].map(PathBuf::from);
@@ -1920,8 +2134,24 @@ mod tests {
         }
         println!("mode {} raid {:?} last {:?}", log.mode, log.raid, log.last);
         let dir = std::env::temp_dir().join("rd-tarkov-book");
+        let t = std::time::Instant::now();
+        let mut markers = Markers::default();
+        markers.follow(&runs(&logs), Duration::MAX);
+        println!("{} markers in {:?}", markers.all().len(), t.elapsed());
         for (mode, changes) in &log.quests {
-            println!("{mode}: {}", serde_json::to_string(&needs(&book(&dir, mode).expect("quest data"), changes)).unwrap());
+            let book = book(&dir, mode).expect("quest data");
+            let done = done(&book, changes, &log.placed(mode, &markers.all()));
+            println!("{mode}: {}", serde_json::to_string(&super::needs(&book, changes, &done, None)).unwrap());
+            // Every goal to mark of a quest that was finished should have been seen done before that.
+            for (i, (id, _, at)) in changes.iter().enumerate().filter(|(_, c)| c.1 == Quest::Finished) {
+                let goals = book.tasks.get(id).and_then(|t| t["objectives"].as_array()).into_iter().flatten();
+                let asked: Vec<&str> = goals.filter(|o| o["optional"] != true && book.marks(o)).filter_map(|o| o["id"].as_str()).collect();
+                let before: Vec<Placed> = log.placed(mode, &markers.all()).into_iter().filter(|p| p.at < *at).collect();
+                let seen = super::done(&book, &changes[..i], &before);
+                if !asked.is_empty() {
+                    println!("{at} {} finished, {} of {} marks seen", book.say(&book.tasks[id]["name"]), asked.iter().filter(|g| seen.contains(**g)).count(), asked.len());
+                }
+            }
         }
     }
 }

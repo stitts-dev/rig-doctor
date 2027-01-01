@@ -1,10 +1,9 @@
 //! The ways out a player has in this Tarkov raid. The logs name only the Scav exits a PMC was given.
-//! The rest are in the list the game itself shows at the start of a raid and on a double press of O,
-//! so that is read from a screenshot the NVIDIA app takes, by Windows' own text recognition, on this
-//! PC. The screenshot is deleted once read; only the last one without a list is kept, in the
-//! temporary folder. To know when the list is up, the game's own key for it is
-//! watched for while a raid is on and the game is in front. Nothing here looks inside the game or
-//! sends it a key.
+//! The rest are in the list the game itself shows at the start of a raid and on a double press of O.
+//! When the player takes a screenshot with the game's own key while it is up, the list is read from
+//! that picture by Windows' own text recognition, on this PC. The picture is the player's: it is only
+//! read, never changed or deleted. Nothing here takes a picture, looks inside the game or sends it a
+//! key.
 use crate::tarkov::Exit;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -30,6 +29,13 @@ pub struct Listed {
     closed: bool,
     /// What the list says this player still lacks. It does so only near the exit.
     missing: Option<String>,
+}
+
+#[cfg(test)]
+impl Listed {
+    pub fn for_test(name: &str) -> Listed {
+        Listed { name: name.into(), closed: false, missing: None }
+    }
 }
 
 const UN: &str = "UN not hostile";
@@ -133,12 +139,15 @@ fn apart(a: &str, b: &str) -> usize {
 fn listed(lines: &[String]) -> Option<Vec<Listed>> {
     let mut names: Vec<Listed> = Vec::new();
     let mut code = false;
+    let mut distance = false;
     for line in lines {
         let (first, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
         let word = plain(first);
         let is_code = (word.starts_with("exf") && (6..=8).contains(&word.len())) || (word.starts_with("trans1t") && word.len() > 7);
         let name = if is_code { rest } else { line.trim() };
-        if (is_code || code) && name.chars().any(char::is_alphabetic) {
+        // A transit's code is a dim red that is not always read. Its name is enough once an exit was.
+        let transit = !names.is_empty() && name.starts_with("Transit to ");
+        if (is_code || code || transit) && name.chars().any(char::is_alphabetic) {
             names.push(Listed { name: name.to_string(), closed: false, missing: None });
             code = false;
         } else if let (Some(above), true) = (names.last_mut(), word == "h0st11e") {
@@ -147,11 +156,39 @@ fn listed(lines: &[String]) -> Option<Vec<Listed>> {
         } else if let (Some(above), Some(what)) = (names.last_mut(), missing(line)) {
             above.missing = Some(what);
         } else {
-            // The compass shows a code too, with no name after it.
-            code = is_code;
+            // The compass shows a code too, under a distance and with no name after it.
+            code = is_code && !distance;
         }
+        distance = plain(line).strip_suffix('m').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     }
     (!names.is_empty()).then_some(names)
+}
+
+/// A new reading of the list, on top of the one kept. The list fills in line by line, so one with
+/// fewer names was taken too soon: it can close an exit or say what one lacks, but takes none away.
+pub fn merge(kept: &[Listed], new: Vec<Listed>) -> Vec<Listed> {
+    if new.len() >= kept.len() {
+        return new;
+    }
+    let mut out = kept.to_vec();
+    let mut met = vec![false; out.len()];
+    for n in new {
+        let read = plain(&n.name);
+        let off = |l: &Listed| apart(&read, &plain(&l.name));
+        // Two exits can have one name, so each is matched once.
+        let best = (0..out.len()).filter(|i| !met[*i]).min_by_key(|i| off(&out[*i])).filter(|i| off(&out[*i]) <= misread(&read));
+        if let Some(i) = best {
+            met[i] = true;
+            out[i].closed |= n.closed;
+            out[i].missing = n.missing.or(out[i].missing.take());
+        }
+    }
+    out
+}
+
+/// How many letters of a name text recognition may have wrong.
+fn misread(name: &str) -> usize {
+    (name.chars().count() / 4).max(1)
 }
 
 /// The ways out of a raid: the listed ones when the list has been read, else every one this side
@@ -174,7 +211,7 @@ pub fn ways(exits: &[Exit], scav: bool, season: bool, granted: &[String], listed
     for Listed { name, closed, missing } in listed {
         let (read, closed) = (plain(name), *closed);
         let off = |e: &&Exit| apart(&read, &plain(&e.name));
-        let best = exits.iter().map(|e| off(&e)).min().filter(|d| *d <= (read.chars().count() / 4).max(1));
+        let best = exits.iter().map(|e| off(&e)).min().filter(|d| *d <= misread(&read));
         let found: Vec<&Exit> = exits.iter().filter(|e| Some(off(e)) == best).collect();
         if found.is_empty() {
             add(Way { name: name.clone(), who: "shared".into(), x: None, z: None, closed, needs: missing.clone() });
@@ -244,82 +281,24 @@ fn text_in(file: &Path) -> windows::core::Result<Vec<String>> {
     lines.into_iter().map(|l| Ok(l.Text()?.to_string())).collect()
 }
 
-/// The key that shows the list, from the game's own settings. O unless it was changed, and None when
-/// it is one this can't watch for.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn list_key(settings: &str) -> Option<u8> {
-    let v: serde_json::Value = serde_json::from_str(settings.trim_start_matches('\u{feff}')).unwrap_or_default();
-    let set = v["keyBindings"].as_array().into_iter().flatten().find(|k| k["keyName"] == "WatchTimerAndExits");
-    let Some(set) = set else { return Some(b'O') };
-    let keys: Vec<&str> = set["variants"][0]["keyCode"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).collect();
-    match keys[..] {
-        // Letters and digits have the same number in Windows as in text.
-        [k] if k.len() == 1 => Some(k.as_bytes()[0].to_ascii_uppercase()).filter(u8::is_ascii_alphanumeric),
-        _ => None,
-    }
-}
-
-/// Whether the game is what is on screen. Anything else there is the player's own business.
+/// Reads the game's list from one of its own screenshots. None when the list isn't in it.
 #[cfg(windows)]
-pub fn in_front() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
-    let mut text = [0u16; 32];
-    // SAFETY: the buffer's own length is passed, and any window handle is allowed.
-    let n = unsafe { GetWindowTextW(GetForegroundWindow(), text.as_mut_ptr(), text.len() as i32) };
-    String::from_utf16_lossy(&text[..n.max(0) as usize]) == "EscapeFromTarkov"
-}
-
-/// Waits for a double press of the list's key with the game in front. Stops when `wanted` says no.
-#[cfg(windows)]
-pub fn wait_for_key(wanted: impl Fn() -> bool) -> bool {
-    use std::time::{Duration, Instant};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-    /// The longest between the two presses.
-    const DOUBLE: Duration = Duration::from_millis(500);
-    let settings = std::env::var_os("APPDATA").and_then(|d| std::fs::read_to_string(Path::new(&d).join(r"Battlestate Games\Escape from Tarkov\Settings\Control.ini")).ok());
-    let Some(key) = list_key(&settings.unwrap_or_default()) else { return false };
-    let (mut was, mut last, mut looked) = (true, None::<Instant>, Instant::now());
-    loop {
-        // SAFETY: takes a key's number and nothing else.
-        let down = unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
-        if down && !was && in_front() {
-            if last.is_some_and(|l| l.elapsed() < DOUBLE) {
-                return true;
-            }
-            last = Some(Instant::now());
+pub fn read(file: &Path) -> Result<Option<Vec<Listed>>, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Until the game has let go of it, its lower part may be missing.
+    let written = || std::fs::OpenOptions::new().read(true).share_mode(0).open(file).is_ok();
+    let start = std::time::Instant::now();
+    while !written() {
+        if start.elapsed() > std::time::Duration::from_secs(3) {
+            return Err("The screenshot was not finished.".into());
         }
-        was = down;
-        if looked.elapsed() > Duration::from_secs(1) {
-            if !wanted() {
-                return false;
-            }
-            looked = Instant::now();
-        }
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-}
-
-/// Takes a screenshot and reads the game's list from it. None when the list wasn't up. Only ever
-/// with the game in front: a screenshot has the whole screen in it.
-#[cfg(windows)]
-pub fn look() -> Result<Option<Vec<Listed>>, String> {
-    if !in_front() {
-        return Err("Tarkov isn't in front.".into());
-    }
-    let file = crate::desk::screenshot()?;
-    let list = text_in(&file).map(|t| listed(&t));
-    if !matches!(list, Ok(Some(_))) && in_front() {
-        // The last one without a list is kept in the temporary folder, to see what was on screen.
-        let _ = std::fs::copy(&file, std::env::temp_dir().join("rig-doctor-missed").with_extension(file.extension().unwrap_or_default()));
-    }
-    if let Err(e) = std::fs::remove_file(&file) {
-        eprintln!("extracts: {}: {e}", file.display());
-    }
-    list.map_err(|e| format!("The screenshot could not be read: {e}"))
+    text_in(file).map(|t| listed(&t)).map_err(|e| format!("The screenshot could not be read: {e}"))
 }
 
 #[cfg(not(windows))]
-pub fn look() -> Result<Option<Vec<Listed>>, String> {
+pub fn read(_: &Path) -> Result<Option<Vec<Listed>>, String> {
     Err("Only on Windows.".into())
 }
 
@@ -376,6 +355,25 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_taken_too_soon_takes_no_exit_away() {
+        let all = listed(&lines(READ)).unwrap();
+        // 28 December 2026: one name was read of a list of eleven, and the map showed only that one.
+        let one = listed(&lines("EXFILØ2 Roadside Pipeline")).unwrap();
+        assert_eq!(merge(&all, one.clone()), all);
+        assert_eq!(merge(&[], one.clone()), one);
+        // What it does say still counts, and a whole one replaces what was kept.
+        let said = merge(&all, listed(&lines("EXFILØI IJN Power Station V-Ex\nHostile to UN Force\nEXFILØ4 Saferoom Exfi1\nYou need GPS in order to extract here (1)")).unwrap());
+        assert_eq!(said.len(), all.len());
+        assert!(said[0].closed && said.iter().filter(|l| l.closed).count() == 1);
+        assert_eq!(said[3].missing.as_deref(), Some("Missing GPS"));
+        assert_eq!(merge(&said, all.clone()), all);
+        // Two with one name are two.
+        let rails = merge(&all, listed(&lines("EXFILØ6 Railway Exfil\nHostile to UN Force\nEXFILØ8 Railway Exfil\nHostile to UN Force")).unwrap());
+        assert_eq!(rails.iter().filter(|l| l.closed).count(), 2);
+        assert_eq!(merge(&all, vec![Listed { name: "Nowhere".into(), closed: true, missing: None }]), all);
+    }
+
+    #[test]
     fn codes_and_lost_letters_find_their_exit() {
         let read = "EXFILØ2 ZB-1Ø13\nEXFILØ3 ZB-IØII\nEXFILØ4 Checkpoint\nEXFILØ8 Gate Near Medblock\n313m\nEXFILØ5\n16:15\n00XX0 I pvp";
         let customs = [("ZB-1011", "pmc"), ("ZB-1012", "pmc"), ("ZB-1013", "pmc"), ("Reserve Checkpoint", "scav"), ("UN Checkpoint", "pmc"), ("Gate Near Medblock", "scav")].map(|(n, w)| exit(n, n, w, 0.0));
@@ -402,6 +400,23 @@ mod tests {
         let said: Vec<_> = listed(&read).unwrap().into_iter().map(|l| l.missing.unwrap()).collect();
         assert_eq!(said, ["Missing GPS", "Missing Intellect 7", "Backpack too big"]);
         assert_eq!(ways(&[park], false, true, &[], listed(&read[..2]).as_deref())[0].needs.as_deref(), Some("Missing GPS"));
+    }
+
+    #[test]
+    fn a_transit_whose_red_code_was_not_read_is_kept() {
+        // 29 December 2026, Shoreline: the code was too dim to read.
+        let read = listed(&lines("EXFILØ6 Climber's Trail\nEXFILØ7 Lighthouse\nTransit to Lighthouse")).unwrap();
+        assert_eq!(read.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Climber's Trail", "Lighthouse", "Transit to Lighthouse"]);
+    }
+
+    #[test]
+    fn the_compass_names_no_exit() {
+        // 28 and 29 December 2026, Woods: the distance, the code and the time left, all from the compass.
+        for clock in ["ÄØ8:5Ø", "{O' 15:02", "Ä 08:38", "Præ"] {
+            let read = listed(&lines(&format!("EXFILØ7\nIJN Bridge V-Ex\nEXFILØ8 Boat\n304m\nEXFILØ2\n{clock}"))).unwrap();
+            assert_eq!(read.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["IJN Bridge V-Ex", "Boat"]);
+        }
+        assert_eq!(listed(&lines("Find an extraction point\n669m\nEXFILØ3\nPræ")), None);
     }
 
     #[test]
@@ -444,25 +459,8 @@ mod tests {
     }
 
     #[test]
-    fn the_lists_key_is_the_games_own_setting() {
-        let set = |keys: &str| format!(r#"{{"keyBindings":[{{"keyName":"WatchTime","variants":[{{"keyCode":["P"]}}]}},{{"keyName":"WatchTimerAndExits","variants":[{{"keyCode":[{keys}]}},{{"keyCode":[]}}]}}]}}"#);
-        assert_eq!(list_key(&set(r#""O""#)), Some(b'O'));
-        assert_eq!(list_key(&set(r#""k""#)), Some(b'K'));
-        assert_eq!((list_key(&set(r#""LeftShift","O""#)), list_key(&set(r#""Mouse3""#)), list_key(&set(""))), (None, None, None));
-        assert_eq!(list_key(""), Some(b'O'), "no settings to read");
-    }
-
-    #[test]
     fn letters_apart() {
         assert_eq!((apart("abc", "abc"), apart("abc", "abd"), apart("", "ab"), apart("kitten", "sitting")), (0, 1, 2, 3));
-    }
-
-    /// Takes a real screenshot, reads it and deletes it.
-    #[cfg(windows)]
-    #[test]
-    #[ignore]
-    fn real_look() {
-        println!("{:?}", look());
     }
 
     /// Reads a picture named by RIG_DOCTOR_PICTURE.

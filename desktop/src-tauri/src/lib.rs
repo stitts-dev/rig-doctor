@@ -33,6 +33,7 @@ pub mod passport;
 pub mod mac_helper;
 pub mod panel;
 pub mod peak;
+pub mod placed;
 pub mod platform;
 pub mod proof;
 pub mod relay;

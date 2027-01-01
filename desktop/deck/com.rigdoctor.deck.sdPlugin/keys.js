@@ -1,4 +1,5 @@
-// What each live key shows and what a press asks for. No drawing and no network here, so it can be
+// What each live key shows and what a press asks for. A key that switches something names what a press
+// does, never what is up now, and is grey while the thing is off. No drawing and no network here, so it can be
 // tested in Node; plugin.js does the rest.
 (function () {
   const DASH = "–";
@@ -16,7 +17,7 @@
    */
   const TARKOV = {
     work: ["map", "Map", "/tarkov/map", "/tarkov/map/other"],
-    split: ["zoom", "Zoom", "/tarkov/zoom", "/tarkov/extracts"],
+    split: ["zoom", "Zoom", "/tarkov/zoom"],
     main: ["prev", "Previous", "/tarkov/previous"],
     grid: ["next", "Next", "/tarkov/next"],
     globe: ["box", "Items", "/panel/items", "/tarkov/items/clear"],
@@ -45,6 +46,9 @@
 
   /** The key that brings up each page. */
   const KEY_OF = { sys: "hw", crash: "hw", power: "power", visual: "power", raid: "route", history: "route", quests: "match", map: "work", quest: "work", items: "globe", kits: "globe", gunsmith: "match", call: "match", plan: "work", matchup: "work", chat: "undo" };
+
+  /** Maps with one drawing, where there is no next floor (../../src/tarkov-map.ts). */
+  const ONE_FLOOR = ["Lighthouse", "Terminal", "Woods"];
 
   /** Whether the window and desktop keys are Tarkov's now. Tabbed out of it, they do their own jobs. */
   const steering = (state) => !!state?.tarkov && state.tarkov.front !== false;
@@ -92,15 +96,17 @@
     }
     if (inLobby(state) && LOBBY[kind]) return key(LOBBY[kind][0], LOBBY[kind][1], { off: !(kind === "split" ? state.tarkov.kits : state.tarkov.builds) });
     if (steering(state)) {
-      // It names what the map shows now. The wiki opens over the game, so it takes a hold.
-      if (kind === "undo" && state.tarkov.quests) return key("book", "Quests");
+      const onMap = state.panel?.page === "map";
+      // On the map a press switches to the other of the two. From another page it brings the map up as it was left.
+      if (kind === "undo") return !!state.tarkov.quests === onMap ? key("exit", "Extracts") : key("book", "Quests");
+      if (kind === "work" && onMap && !ONE_FLOOR.includes(state.tarkov.map)) return key("floors", "Next floor");
       if (kind === "globe" && state.tarkov.news) return key("box", state.tarkov.news === "sold" ? "Sold" : "Insurance", { alert: true });
       if (kind === "globe" && toKits(state)) return key("vest", "Kits");
       if (TARKOV[kind]) return key(TARKOV[kind][0], TARKOV[kind][1]);
     }
     if (coaching(state)) {
       const { on, any } = state.coach;
-      if (kind === "globe") return key("coach", on ? "Coach on" : "Coach off", { off: !on });
+      if (kind === "globe") return key("coach", on ? "Stop coach" : "Start coach", { off: !on });
       const { busy, any: chatted, ready } = state.chat ?? {};
       if (kind === "split") return key("camera", busy ? "Thinking" : "New chat");
       if (kind === "undo") return ready && state.panel?.page !== "chat" ? key("chat", "Answer", { alert: true }) : key("chat", "Last chat", { off: !chatted });
@@ -121,11 +127,9 @@
         const trouble = h.crashed ? "Crashed" : h.low ? "Memory low" : h.hot ? "GPU hot" : null;
         return key("chip", trouble ?? "Hardware", { alert: !!trouble });
       }
-      case "panel": {
-        const p = state?.panel;
-        if (!p) return none("cycle");
-        return p.held ? key("pin", "Held") : key("cycle", "Auto");
-      }
+      case "panel":
+        // Whether a page is held is on the mini screen.
+        return state?.panel ? key("cycle", "Next page") : none("cycle");
       case "route": {
         if (local.check === "busy") return key("route", "Checking");
         if (local.check) return key("route", `${n(local.check.ms)} ms`);
@@ -135,17 +139,17 @@
       }
       case "overlay": {
         const o = state?.overlay;
-        return o ? key("gauge", o.on ? "Overlay on" : "Overlay", { off: !o.on }) : none("gauge");
+        return o ? key("gauge", o.on ? "Hide stats" : "Show stats", { off: !o.on }) : none("gauge");
       }
       case "work": {
         const d = state?.desktop;
-        return d ? key(d.code ? "code" : "desktops", d.name) : none("desktops");
+        return d ? (d.code ? key("desktops", "Leave code") : key("code", "Code")) : none("desktops");
       }
       case "clip": {
         const c = state?.clip;
         if (!c) return none("film");
         if (local.clipped) return key("check", "Saved", { alert: true });
-        return c.on ? key("record", "Save clip") : key("film", "Clips off", { off: true });
+        return c.on ? key("record", "Save clip") : key("film", "Start clips", { off: true });
       }
       case "match": {
         const m = state?.match;
@@ -156,7 +160,7 @@
       }
       case "globe": {
         const g = state?.globe;
-        return g ? key("globe", g.on ? "Globe on" : "Globe off", { off: !g.on }) : none("globe");
+        return g ? key("globe", g.on ? "Hide globe" : "Show globe", { off: !g.on }) : none("globe");
       }
       case "split":
         return key("split", "Split");

@@ -1,8 +1,8 @@
 //! Which raid to play next. Each map is scored by how far one raid on it would move the active
 //! quests: what a quest leads to counts for more than its own experience, one raid's worth of a long
 //! kill count counts for little, and a quest that can be finished there counts extra. The best map
-//! comes first, then the best for what would be left. The logs don't say which goals of a quest are
-//! done already, nor the player's level or keys, so neither does this.
+//! comes first, then the best for what would be left. A goal the logs show is done isn't among the
+//! tasks. They show that only for marked places, and never the player's level or keys.
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,8 +88,20 @@ fn gain(q: &Quest, map: &str) -> f64 {
     if !q.tasks.iter().any(|t| !t.maps.is_empty() && on(t, map)) {
         return 0.0;
     }
-    let done: f64 = q.tasks.iter().filter(|t| on(t, map)).map(share).sum();
-    worth(q) * done / q.tasks.len() as f64 * if finishes(q, map) { 1.5 } else { 1.0 }
+    q.tasks.iter().map(|t| value(q, t, map)).sum()
+}
+
+/// A task's part in that.
+fn value(q: &Quest, t: &Task, map: &str) -> f64 {
+    if !on(t, map) {
+        return 0.0;
+    }
+    worth(q) * share(t) / q.tasks.len() as f64 * if finishes(q, map) { 1.5 } else { 1.0 }
+}
+
+/// What one raid on the map does for each task, quest by quest, in order.
+pub fn values(quests: &[Quest], map: &str) -> Vec<f64> {
+    quests.iter().flat_map(|q| q.tasks.iter().map(move |t| value(q, t, map))).collect()
 }
 
 pub fn plan(quests: &[Quest]) -> Vec<Step> {
@@ -171,6 +183,18 @@ mod tests {
         assert_eq!(maps(&[any, quest("b", 0, vec![task(Kind::Other, 1, &["Woods"])])]), ["Woods"]);
         let both = quest("both", 0, vec![task(Kind::Other, 1, &["Woods"]), task(Kind::Kill, 2, &[])]);
         assert_eq!(plan(&[both])[0].todo.len(), 2);
+    }
+
+    #[test]
+    fn each_task_has_its_own_worth_on_a_map() {
+        let all = [
+            quest("both", 0, vec![task(Kind::Kill, 50, &["Woods"]), task(Kind::Other, 1, &["Woods"])]),
+            quest("last", 0, vec![task(Kind::Other, 1, &["Woods"])]),
+            quest("away", 0, vec![task(Kind::Other, 1, &["Customs"])]),
+        ];
+        let v = values(&all, "Woods");
+        assert!(v[2] > v[1] && v[1] > v[0] && v[0] > 0.0, "{v:?}");
+        assert_eq!(v[3], 0.0);
     }
 
     #[test]
