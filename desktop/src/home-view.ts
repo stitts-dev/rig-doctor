@@ -37,6 +37,15 @@ export function freeName(kind: Kind, devices: Device[]): string {
   }
 }
 
+/** A name that only says what the device is, as `freeName` gives. */
+const PLAIN = new RegExp(`^(${Object.values(KIND_WORD).join("|")})( \\d+)?$`);
+/** The most the backend takes (src-tauri/src/devices.rs). */
+export const NAME_MAX = 40;
+
+/** The name for a device said to be a `kind`: the one it has, unless that only said what it was. */
+export const nameAs = (d: Device, kind: Kind, devices: Device[]): string =>
+  d.named && !PLAIN.test(d.name) ? [...d.name].slice(0, NAME_MAX).join("") : freeName(kind, devices.filter((x) => x.id !== d.id));
+
 type Attrs = { cls?: string; text?: string; key?: string; click?: () => void };
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, a: Attrs = {}, ...inside: (Node | null)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -197,7 +206,7 @@ export class HomeView {
   }
 
   private async name(d: Device, kind: Kind): Promise<void> {
-    const name = freeName(kind, this.devices.filter((x) => x.id !== d.id));
+    const name = nameAs(d, kind, this.devices);
     try {
       await this.o.call("home_name", { id: d.id, name, kind });
       this.naming = null;

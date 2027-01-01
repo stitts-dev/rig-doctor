@@ -88,6 +88,14 @@ const faults = (page) => page.evaluate(() => {
   await page.locator('.hv-row .hv-pick button', { hasText: 'Camera' }).click();
   await page.waitForTimeout(300);
   ok(await page.locator('.hv-row b', { hasText: 'Camera 2' }).count() === 1, 'the next one is Camera 2');
+  await row(page, 'sample-phone').getByRole('button').click();
+  await page.locator('.hv-row .hv-pick button', { hasText: 'Light' }).click();
+  await page.waitForTimeout(300);
+  ok(await page.locator('.hv-group', { hasText: 'Lights' }).locator('.hv-row b').allTextContents().then((t) => t.join() === 'sample-phone'), 'saying what a named device is keeps its name');
+  await row(page, 'Camera 2').getByRole('button').click();
+  await page.locator('.hv-row .hv-pick button', { hasText: 'Light' }).click();
+  await page.waitForTimeout(300);
+  ok(await page.locator('.hv-group', { hasText: 'Lights' }).locator('.hv-row b').allTextContents().then((t) => t.includes('Light')), 'a name that only said what it was follows the change');
   await page.click('[data-key="find"]');
   ok((await page.textContent('.hv-say')).includes('Is this your home network?'), 'the first look asks whether this is home');
   await page.screenshot({ path: path.join(OUT, 'wallpaper-ask.png') });
@@ -102,6 +110,13 @@ const faults = (page) => page.evaluate(() => {
   await box.waitForTimeout(800);
   await box.screenshot({ path: path.join(OUT, 'naming.png') });
   ok(await box.evaluate(() => document.activeElement.id === 'name' && document.documentElement.scrollHeight <= innerHeight), 'the naming box is ready to type in and fits');
+  ok(await box.isChecked('[value="light"]'), 'the naming box starts on the likely answer');
+  ok((await box.textContent('label[for="name"]')).includes('.61'), 'and says which device it is for');
+  await box.close();
+  const [again] = await Promise.all([page.waitForEvent('popup'), row(page, 'sample-phone').getByRole('button').click().then(() => page.locator('.hv-row .hv-pick button', { hasText: 'Type' }).click())]);
+  await again.waitForTimeout(800);
+  ok(await again.inputValue('#name') === 'sample-phone', 'renaming starts from the name it has');
+  await again.close();
   await page.click('[data-handle]');
   ok(await page.locator('#menu [role="switch"][data-layer]').count() === 3, "the menu shows only the home view's switches there");
   for (const l of ['agents', 'devices']) await page.click(`#menu [data-layer="${l}"]`);

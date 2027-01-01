@@ -43,7 +43,10 @@ const homeDevices: Device[] = [
   device(3, "sample-phone"),
   device(4, "Unknown device", { named: false, ends: 57 }),
 ];
-let homeNaming = 0;
+/** The naming box is a page of its own: it reads the list of the page that opened it. */
+const replayHome = { devices: homeDevices, naming: 0 };
+(globalThis as { replayHome?: typeof replayHome }).replayHome = replayHome;
+const homeOpener = (): typeof replayHome => (window.opener as { replayHome?: typeof replayHome } | null)?.replayHome ?? replayHome;
 let homeSaid = false;
 /** Set by qa/panel-check.cjs. */
 const replayPanel: Record<string, unknown> = {};
@@ -495,12 +498,13 @@ function mockBackend(): Backend {
           return undefined as T;
         }
         case "home_name_box":
-          homeNaming = args.id as number;
+          replayHome.naming = args.id as number;
           window.open("/naming.html", "naming", "width=380,height=214");
           return undefined as T;
         case "home_naming": {
-          const d = homeDevices.find((x) => x.id === homeNaming) ?? homeDevices[2];
-          return { id: d.id, name: d.kind ? d.name : "", kind: d.kind } as T;
+          const { devices, naming } = homeOpener();
+          const d = devices.find((x) => x.id === naming) ?? devices[2];
+          return { id: d.id, name: d.named ? d.name : "", kind: d.kind ?? d.hint, ends: d.ends } as T;
         }
         case "panel_snapshot":
           return {
@@ -511,6 +515,7 @@ function mockBackend(): Backend {
             ...replayPanel,
           } as T;
         case "wallpaper_view":
+        case "home_naming_fit":
         case "home_naming_close":
         case "home_open_claude":
         case "wallpaper_fit":
