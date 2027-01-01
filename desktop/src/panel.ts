@@ -41,6 +41,8 @@ interface Tarkov {
     /** Active quests the public data doesn't have yet. */
     unknown: number;
     goals: { quest: string; text: string; count: number; maps: string[]; spots: { map: string; x: number; z: number }[] }[];
+    /** Those the logs show are done. In a raid the others are in order of worth. */
+    done: { quest: string; text: string }[];
     items: { name: string; count: number; found_in_raid: boolean; quest: string; ids: string[] }[];
     /** The raids that would move the quests the most, the next one first (src-tauri/src/advisor.rs). */
     plan: { map: string; quests: number; finishes: number; leads_to: number; todo: { quest: string; text: string; count: number }[]; bring: string[] }[];
@@ -623,7 +625,7 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
     for (const p of ["quests", "items", "quest"] as Page[]) rows(p, p, [], "Waiting for quest data");
     return;
   }
-  const { goals, items } = needs;
+  const { goals, done, items } = needs;
   const advise = !raid && needs.plan.length > 0;
   $("advice").hidden = !advise;
   $("questsLabel").hidden = $("questsList").hidden = advise;
@@ -649,6 +651,7 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
     [
       ...goals.filter((g) => g.quest === quest).map((g) => ({ lead: g.count > 1 ? `${g.count}×` : undefined, text: g.text, under: g.maps.join(", ") || "Any map" })),
       ...items.filter((i) => i.quest === quest).map((i) => item(i, "")),
+      ...done.filter((g) => g.quest === quest).map((g) => ({ lead: "✓", text: g.text, under: "Done" })),
     ],
     "No active quests in the logs",
   );
