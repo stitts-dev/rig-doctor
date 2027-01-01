@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Name this device</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/world.css" />
+  </head>
+  <body>
+    <!-- The naming box: opened from the home view, because the wallpaper is never sent the keyboard. -->
+    <form id="naming" class="nb">
+      <label for="name" id="which">Device name</label>
+      <input id="name" type="text" maxlength="40" autocomplete="off" spellcheck="false" required />
+      <fieldset>
+        <legend>What is it?</legend>
+        <label><input type="radio" name="kind" value="camera" /> Camera</label>
+        <label><input type="radio" name="kind" value="light" /> Light</label>
+        <label><input type="radio" name="kind" value="other" checked /> Other</label>
+      </fieldset>
+      <div class="nb-end">
+        <p id="said" role="alert"></p>
+        <button type="button" class="hv-btn" id="cancel">Cancel</button>
+        <button type="submit" class="hv-btn hv-main">Save</button>
+      </div>
+    </form>
+    <script type="module" src="/src/naming.ts"></script>
+  </body>
+</html>

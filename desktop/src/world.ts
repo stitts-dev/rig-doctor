@@ -1,15 +1,17 @@
 // The live world, shared by the desktop wallpaper (wallpaper.ts) and the app's window (main.ts): the
-// layers on the globe (globe-extras.ts, space.ts), the home scene (home-scene.ts) behind the badge in
-// the bottom left, and the menu in the bottom right that turns each of them on and off. The two
+// layers on the globe (globe-extras.ts, space.ts), the home view (home-view.ts), the World and Home
+// switch in the bottom left that goes between them, and the menu in the bottom right that turns
+// each layer on and off. The two
 // windows keep one set of switches: a layer turned off in one goes off in the other.
 //
 // Nothing here draws, asks or waits on a timer unless its window can be seen (`setActive`).
 
 import { GlobeExtras, LAYERS, type Beacon, type Layer, type Spot, type Tle } from "./globe-extras";
-import { HomeScene, type Agent, type Device } from "./home-scene";
+import { HomeView, type Agent, type Device } from "./home-view";
 import { Space, SPACE_LAYERS, type Launch, type SpaceLayer } from "./space";
 import { LANDMARKS } from "./landmarks";
-import { drawingFor, followPerf, readPerf } from "./perf";
+import { followPerf } from "./perf";
+import { PREFS, readPrefs, type Prefs, type Switch } from "./prefs";
 import type { RouteGlobe } from "./globe";
 import type { Passport } from "./passport";
 import type { SatFact } from "./sat-info";
@@ -34,12 +36,8 @@ const HISTORY_MS = 10 * 60_000;
 const ORBITS_MS = 6 * 3600_000;
 /** The menu lights up while the pointer is this close to its corner, in px. */
 const MENU_NEAR = 420;
-// ".2": the cables now start off, so settings kept from before start over.
-const PREFS = "wallpaper.prefs.2";
 
-/** The menu's switches, in order. "route" is drawn by the globe itself, "models" is how the satellites are drawn, orbits, moon and launches are space.ts's, and the last three belong to the home scene; the rest are globe-extras layers. */
-export type Switch = Layer | SpaceLayer | "route" | "models" | "agents" | "devices" | "said";
-const SWITCHES: Switch[] = ["towers", "route", "history", "beacons", "cables", "daylight", "satellites", "models", "orbits", "moon", "launches", "regions", "agents", "devices", "said"];
+/** The menu's switches, in order. "route" is drawn by the globe itself, "models" is how the satellites are drawn, orbits, moon and launches are space.ts's, and the last three belong to the home view; the rest are globe-extras layers. */
 const isLayer = (s: Switch): s is Layer => (LAYERS as readonly string[]).includes(s);
 const isSpace = (s: Switch): s is SpaceLayer => (SPACE_LAYERS as readonly string[]).includes(s);
 /** How often the launch schedule is asked for. The backend keeps it an hour. */
@@ -58,23 +56,17 @@ const LAYER_NAMES: Record<Switch, string> = {
   launches: "Rocket launches",
   regions: "Region glow",
   agents: "Agents",
-  devices: "Home network",
+  devices: "Devices",
   said: "What agents said",
 };
-
-type Prefs = Record<Switch | "spin", boolean>;
-
-/** What the menu last set: each layer, and whether the wallpaper's globe turns. Kept between launches. */
-function readPrefs(): Prefs {
-  const prefs: Prefs = { towers: true, route: true, history: true, beacons: true, cables: false, daylight: true, satellites: true, models: true, orbits: true, moon: true, launches: true, regions: true, agents: true, devices: true, said: true, spin: true };
-  try {
-    const saved = JSON.parse(localStorage.getItem(PREFS) ?? "{}") as Record<string, unknown>;
-    for (const k of Object.keys(prefs) as (keyof Prefs)[]) if (typeof saved[k] === "boolean") prefs[k] = saved[k] as boolean;
-  } catch {
-    // Unreadable settings: everything stays on.
-  }
-  return prefs;
-}
+/** The switches as the menu shows them. The last group is the home view's, and the only one shown there. */
+const GROUPS: [string, Switch[]][] = [
+  ["Traffic", ["towers", "route", "history", "beacons", "cables"]],
+  ["Map", ["daylight", "regions"]],
+  ["Space", ["satellites", "models", "orbits", "moon", "launches"]],
+  ["Home", ["agents", "devices", "said"]],
+];
+const SWITCHES: Switch[] = GROUPS.flatMap(([, list]) => list);
 
 export interface Home {
   lat: number;
@@ -93,9 +85,12 @@ export interface WorldOptions {
   globe: RouteGlobe;
   globeEl: HTMLElement;
   homeEl: HTMLElement;
-  badge: HTMLButtonElement;
+  /** Holds the World and Home switch. */
+  nav: HTMLElement;
   menu: HTMLElement;
   call: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  /** Hears the backend's events. */
+  on: <T>(event: string, handler: (payload: T) => void) => void;
   /** Set in the app's window, whose globe turns by its own Spin button. None on the wallpaper. */
   app?: {
     spinning: () => boolean;
@@ -110,6 +105,8 @@ export interface WorldOptions {
   onSlow?: () => void;
   /** The traced route was turned on or off. */
   onRoute?: () => void;
+  /** Home opened or closed. */
+  onView?: (home: boolean) => void;
 }
 
 export interface World {
@@ -121,6 +118,8 @@ export interface World {
   setActive: (on: boolean) => void;
   isActive: () => boolean;
   setHome: (at: Home) => void;
+  /** Goes to Home or World. */
+  goHome: (on: boolean) => void;
   /** Hides the layers while another view has the globe. */
   setAside: (on: boolean) => void;
   /** Writes the menu again, after something it shows changed elsewhere. */
@@ -148,18 +147,17 @@ export function mountWorld(o: WorldOptions): World {
   let launchesAt = 0;
   let cablesLoaded = false;
   let active = false;
-  /** What is at this PC, as last read, and the scene that shows it (made the first time it is opened). */
+  /** What is at this PC, as last read, and the page that shows it. */
   let agents: Agent[] = [];
   let devices: Device[] = [];
   let devicesAt = 0;
-  let scene: HomeScene | null = null;
+  /** Which look at this PC was asked for last, and which ones the lists are from. */
+  let homeAsked = 0;
+  let agentsFrom = 0;
+  let devicesFrom = 0;
   let inside = false;
   let diveTimer = 0;
-  let look = drawingFor(app ? "app" : "wallpaper", readPerf());
-  followPerf(app ? "app" : "wallpaper", globe, (d) => {
-    look = d;
-    scene?.setDrawing(d.ratio, d.damping);
-  });
+  followPerf(app ? "app" : "wallpaper", globe);
   /** Where each address is, kept for the life of the page: an address doesn't move. */
   const places = new Map<string, Geo | null>();
 
@@ -246,33 +244,42 @@ export function mountWorld(o: WorldOptions): World {
     }
   }
 
-  // ---------- the home scene ----------
+  // ---------- the home view, and the way between it and the world ----------
 
-  const { badge } = o;
-  const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+  const view = new HomeView(o.homeEl, {
+    call,
+    refresh: () => {
+      devicesAt = 0;
+      return refreshHome();
+    },
+  });
+  o.homeEl.inert = true;
+  const toWorld = navButton("World", leaveHome);
+  const toHome = navButton("Home", enterHome);
+  o.nav.append(toWorld, toHome);
 
-  /** The badge and, when it is open, the scene, from what was last read and the switches. */
+  function navButton(text: string, go: () => void): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    b.addEventListener("click", go);
+    return b;
+  }
+
+  /** The switch and the home view, from what was last read and the menu's settings. */
   function drawHome(): void {
-    const waiting = agents.filter((a) => a.state === "waiting").length;
-    const working = agents.filter((a) => a.state === "working").length;
-    const who = !prefs.agents ? "" : waiting ? `${count(waiting, "agent")} waiting on you` : working ? `${count(working, "agent")} working` : "";
-    const what = prefs.devices && devices.length ? `${count(devices.length, "device")} at home` : "";
-    badge.hidden = !who && !what;
-    badge.replaceChildren();
-    for (const [text, cls] of [[who, waiting ? "need" : ""], [who && what ? "·" : "", "sep"], [what, ""]]) {
-      if (!text) continue;
-      const s = document.createElement("span");
-      s.className = cls;
-      s.textContent = text;
-      badge.append(s);
-    }
-    scene?.update(agents, devices, { agents: prefs.agents, devices: prefs.devices, said: prefs.said });
-    // Nothing left to show in there: back out.
-    if (inside && !prefs.agents && !prefs.devices) leaveHome();
+    const waiting = prefs.agents ? agents.filter((a) => a.state === "waiting").length : 0;
+    toWorld.setAttribute("aria-pressed", String(!inside));
+    toHome.setAttribute("aria-pressed", String(inside));
+    const count = document.createElement("span");
+    count.textContent = `${waiting} waiting`;
+    toHome.replaceChildren("Home", ...(waiting ? [count] : []));
+    view.update(agents, devices, { agents: prefs.agents, devices: prefs.devices, said: prefs.said });
   }
 
   /** Reads the sessions, and the devices when they are due. A list that can't be read keeps its last value. */
   async function refreshHome(): Promise<void> {
+    const mine = ++homeAsked;
     const now = Date.now();
     const due = prefs.devices && now - devicesAt > DEVICES_MS;
     if (due) devicesAt = now;
@@ -280,29 +287,33 @@ export function mountWorld(o: WorldOptions): World {
       prefs.agents ? call<Agent[]>("home_agents", { said: prefs.said }).catch(() => null) : null,
       due ? call<Device[]>("home_devices").catch(() => null) : null,
     ]);
-    if (a) agents = a;
-    if (d) devices = d;
+    // An older look that comes back late must not write over a newer one, such as a name just given.
+    if (a && mine > agentsFrom) (agents = a), (agentsFrom = mine);
+    if (d && mine > devicesFrom) (devices = d), (devicesFrom = mine);
+    else if (due && !d && mine > devicesFrom) devicesAt = 0;
     if (active) drawHome();
   }
 
-  /** Which of the two pictures is drawing: only ever one, and neither while the desktop is covered. */
+  /** The globe draws only while it can be seen: not behind the home view, nor while the desktop is covered. */
   function drawing(): void {
     globe.setPaused(!active || inside);
     extras.setActive(active && !inside);
     space.setActive(active && !inside);
-    scene?.setActive(active && inside);
   }
 
   function enterHome(): void {
     if (inside) return;
-    scene ??= new HomeScene(o.homeEl, leaveHome);
-    scene.setDrawing(look.ratio, look.damping);
     inside = true;
+    o.onView?.(true);
+    o.homeEl.inert = false;
+    openPanel(false);
     drawHome();
     if (home) globe.flyTo(home.lat, home.lng, 0.12, DIVE_MS, 0);
     document.body.classList.add("in");
-    scene.setActive(active);
     fillMenu();
+    // A device that joined a moment ago is on the list at once.
+    devicesAt = 0;
+    void refreshHome();
     // The globe keeps drawing until the dive is over, then rests.
     clearTimeout(diveTimer);
     diveTimer = window.setTimeout(() => inside && drawing(), DIVE_MS);
@@ -311,14 +322,16 @@ export function mountWorld(o: WorldOptions): World {
   function leaveHome(): void {
     if (!inside) return;
     inside = false;
+    o.onView?.(false);
+    if (o.homeEl.contains(document.activeElement)) toHome.focus();
+    o.homeEl.inert = true;
+    openPanel(false);
     drawing();
+    drawHome();
     if (home) globe.flyTo(home.lat, home.lng, HOME_ALT, DIVE_MS, 16);
     document.body.classList.remove("in");
     fillMenu();
-    // The scene keeps drawing while it fades away.
-    scene?.setActive(active);
     clearTimeout(diveTimer);
-    diveTimer = window.setTimeout(() => !inside && scene?.setActive(false), DIVE_MS);
   }
 
   function setActive(on: boolean): void {
@@ -382,33 +395,36 @@ export function mountWorld(o: WorldOptions): World {
     refill();
   });
 
-  /** Writes the rows again, leaving the list of layers as open as it was. */
+  /** The group of switches that is unfolded: one at a time, so the menu stays short. */
+  let group = "";
+
   function refill(): void {
-    const open = !(panel.querySelector<HTMLElement>("[data-layer-list]")?.hidden ?? true);
     fillMenu();
-    if (!open) return;
-    panel.querySelector<HTMLElement>("[data-layer-list]")!.hidden = false;
-    panel.querySelector("[data-layers]")!.setAttribute("aria-expanded", "true");
   }
 
-  /** Writes the menu's rows. Written again when the home scene opens or closes: its rows differ. */
+  /** Writes the menu's rows. In the home view only its own switches are there. */
   function fillMenu(): void {
     const row = (attr: string, text: string, on?: boolean): string =>
       on == null ? `<button type="button" ${attr}>${text}</button>` : `<button type="button" role="switch" aria-checked="${on}" ${attr}><span class="box"></span>${text}</button>`;
+    const focused = panel.contains(document.activeElement) ? ["data-group", "data-layer"].map((a) => [a, document.activeElement!.getAttribute(a)]).find(([, v]) => v) : null;
+    const groups = GROUPS.filter(([name]) => (name === "Home") === inside).map(([name, list]) => {
+      const rows = list.map((l) => row(`data-layer="${l}"`, app && l === "route" ? `${LAYER_NAMES[l]} (wallpaper)` : LAYER_NAMES[l], prefs[l])).join("");
+      if (inside) return `<div class="k">Show</div><div class="wp-layers">${rows}</div>`;
+      const open = group === name;
+      return `<button type="button" class="wp-group" data-group="${name}" aria-expanded="${open}">${name}<span class="more">${list.filter((l) => prefs[l]).length} of ${list.length}</span></button><div class="wp-layers"${open ? "" : " hidden"}>${rows}</div>`;
+    });
     panel.innerHTML = `
-      <button type="button" data-layers aria-expanded="false">Overlays<span class="more"></span></button>
-      <div class="wp-layers" data-layer-list hidden>
-        ${SWITCHES.map((l) => row(`data-layer="${l}"`, app && l === "route" ? `${LAYER_NAMES[l]} (wallpaper)` : LAYER_NAMES[l], prefs[l])).join("")}
-      </div>
-      ${inside ? row("data-world", "Back to the world") : row("data-spin", "Turn slowly", app ? app.spinning() : prefs.spin) + row("data-home", "Back to this PC")}
+      ${groups.join("")}
+      ${inside ? "" : `<div class="sep"></div>${row("data-spin", "Turn slowly", app ? app.spinning() : prefs.spin)}${row("data-home", "Center on this PC")}`}
       ${app ? (app.wallpaper ? `<div class="sep"></div>${row("data-wallpaper", "Show on desktop", app.wallpaper.on())}` : "") : `<div class="sep"></div>${row("data-open", "Open Rig Doctor")}${row("data-off", "Turn wallpaper off")}`}`;
     // The licence asks that the cables' source is named: on the switch itself, and in the README.
-    panel.querySelector<HTMLElement>('[data-layer="cables"]')!.title = "Cable data © OpenStreetMap contributors";
+    const cables = panel.querySelector<HTMLElement>('[data-layer="cables"]');
+    if (cables) cables.title = "Cable data © OpenStreetMap contributors";
+    if (focused) panel.querySelector<HTMLElement>(`[${focused[0]}="${focused[1]}"]`)?.focus();
   }
 
   function mountMenu(): void {
     fillMenu();
-    badge.addEventListener("click", enterHome);
     handle.addEventListener("click", () => openPanel(panel.hidden));
     o.globeEl.addEventListener("mousedown", () => openPanel(false));
     window.addEventListener("mousemove", (e) => menu.classList.toggle("near", Math.hypot(window.innerWidth - e.clientX, window.innerHeight - e.clientY) < MENU_NEAR));
@@ -419,12 +435,12 @@ export function mountWorld(o: WorldOptions): World {
       const layer = b.dataset.layer as Switch | undefined;
       if (layer) {
         turn(layer, !prefs[layer]);
-        b.setAttribute("aria-checked", String(prefs[layer]));
         savePrefs();
-      } else if ("layers" in b.dataset) {
-        const list = panel.querySelector<HTMLElement>("[data-layer-list]")!;
-        list.hidden = !list.hidden;
-        b.setAttribute("aria-expanded", String(!list.hidden));
+        // Written again for the group's count.
+        fillMenu();
+      } else if (b.dataset.group) {
+        group = group === b.dataset.group ? "" : b.dataset.group;
+        fillMenu();
       } else if ("spin" in b.dataset) {
         if (app) {
           b.setAttribute("aria-checked", String(app.spin()));
@@ -433,8 +449,6 @@ export function mountWorld(o: WorldOptions): World {
         prefs.spin = globe.toggleSpin();
         b.setAttribute("aria-checked", String(prefs.spin));
         savePrefs();
-      } else if ("world" in b.dataset) {
-        leaveHome();
       } else if ("home" in b.dataset) {
         if (home) globe.flyTo(home.lat, home.lng, HOME_ALT, 900, 16);
       } else if ("wallpaper" in b.dataset) {
@@ -450,6 +464,23 @@ export function mountWorld(o: WorldOptions): World {
   }
 
   mountMenu();
+  drawHome();
+  // A name given in the naming box shows at once.
+  o.on("home-changed", () => {
+    devicesAt = 0;
+    if (active) void refreshHome();
+  });
+  // Only the app's window has a keyboard.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || document.body.classList.contains("aside")) return;
+    if (!panel.hidden) {
+      openPanel(false);
+      handle.focus();
+    } else if (!inside) return;
+    else if (!view.cancel()) leaveHome();
+    // Used up here: the side panels close on Escape too. Hence also the early listener.
+    e.preventDefault();
+  }, true);
   // Which country the pointer is over: the land the globe draws, read again from the cache.
   void fetch("/countries.geojson")
     .then((r) => r.json())
@@ -466,6 +497,7 @@ export function mountWorld(o: WorldOptions): World {
       home = at;
       if (active) void Promise.all([refresh(), refreshSlow()]);
     },
+    goHome: (on) => (on ? enterHome() : leaveHome()),
     setAside(on) {
       if (on === aside) return;
       aside = on;

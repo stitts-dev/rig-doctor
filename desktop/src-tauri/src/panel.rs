@@ -97,6 +97,8 @@ pub struct Snapshot {
     pub down_mbps: f64,
     pub up_mbps: f64,
     pub ingame: Option<InGame>,
+    /// What is at this PC. None in a game, unless the page is held.
+    pub home: Option<crate::home::Glance>,
     /// The page a deck key is holding on screen. None while the pages change by themselves.
     pub hold: Option<Page>,
     /// Milliseconds since the sampler last finished a pass. Large means the numbers are stale.
@@ -109,6 +111,7 @@ pub struct Snapshot {
 pub enum Page {
     #[default]
     Clock,
+    Home,
     Net,
     Sys,
 }
@@ -116,7 +119,8 @@ pub enum Page {
 impl Page {
     pub fn next(self) -> Page {
         match self {
-            Page::Clock => Page::Net,
+            Page::Clock => Page::Home,
+            Page::Home => Page::Net,
             Page::Net => Page::Sys,
             Page::Sys => Page::Clock,
         }
@@ -348,6 +352,11 @@ pub async fn panel_snapshot(app: AppHandle, shown: Option<Page>) -> Result<Snaps
     if snap.mode == "game" && snap.league {
         let dir = crate::app_dir(&app);
         snap.ingame = crate::relay::blocking(move || Ok(crate::matches::live(&dir))).await?.and_then(|m| ingame_of(&m.samples));
+    }
+    // A game has the PC to itself: nothing is looked up that the panel isn't showing.
+    if snap.mode != "game" || snap.hold == Some(Page::Home) {
+        let app = app.clone();
+        snap.home = Some(crate::relay::blocking(move || Ok(crate::home::glance(&app))).await?);
     }
     Ok(snap)
 }
@@ -810,6 +819,7 @@ mod win {
                 down_mbps: round1(down as f64 * 8.0 / 1e6 / secs),
                 up_mbps: round1(up as f64 * 8.0 / 1e6 / secs),
                 ingame: None,
+                home: None,
                 hold: None,
                 age_ms: 0,
             };
@@ -827,7 +837,7 @@ mod tests {
 
     #[test]
     fn page_next_cycles() {
-        assert_eq!([Page::Clock.next(), Page::Net.next(), Page::Sys.next()], [Page::Net, Page::Sys, Page::Clock]);
+        assert_eq!([Page::Clock.next(), Page::Home.next(), Page::Net.next(), Page::Sys.next()], [Page::Home, Page::Net, Page::Sys, Page::Clock]);
     }
 
     #[test]

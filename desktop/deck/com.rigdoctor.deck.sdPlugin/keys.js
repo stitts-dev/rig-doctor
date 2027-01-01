@@ -74,7 +74,9 @@
       }
       case "globe": {
         const g = state?.globe;
-        return g ? key("globe", g.on ? "Globe on" : "Globe off", { off: !g.on }) : none("globe");
+        if (!g) return none("globe");
+        // Which view the desktop is on, like the switch in its corner.
+        return g.on ? (g.home ? key("house", "Home") : key("globe", "World")) : key("globe", "Globe off", { off: true });
       }
       case "split":
         return key("split", "Split");
@@ -93,7 +95,7 @@
     claude: "/claude", ping: "/panel/net", hw: "/panel/sys", panel: "/panel/next", route: "/check", mic: "/mic", work: "/work", clip: "/clip",
     match: "/open", globe: "/globe", split: "/arrange/split", main: "/arrange/main", grid: "/arrange/grid", undo: "/arrange/undo",
   };
-  const HOLD = { panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
+  const HOLD = { claude: "/panel/home", globe: "/globe/off", panel: "/panel/auto", route: "/open", clip: "/clip/stop" };
 
   /** The request a press makes, or null. */
   function action(kind, heldMs) {

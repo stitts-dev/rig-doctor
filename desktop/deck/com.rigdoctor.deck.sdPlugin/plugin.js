@@ -119,6 +119,7 @@
       local.check = "busy";
       render();
     }
+    // Opening Claude, or bringing the names up on the mini screen: either way they were seen.
     if (kind === "claude" && state?.claude.since) {
       local.seen = Math.max(local.seen ?? 0, state.claude.since);
       render();

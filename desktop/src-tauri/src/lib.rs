@@ -15,6 +15,7 @@ pub mod arrange;
 pub mod billing;
 pub mod deaths;
 pub mod deck;
+pub mod devices;
 pub mod desk;
 pub mod gain;
 pub mod game_ranges;
@@ -33,6 +34,7 @@ pub mod proof;
 pub mod relay;
 pub mod relay_api;
 pub mod route_auto;
+pub mod scan;
 pub mod update;
 pub mod wallpaper;
 
@@ -791,6 +793,10 @@ pub fn run() {
     builder
         .setup(|app| {
             let dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
+            // First: it looks at whether the app was here before.
+            let first = wallpaper::settle(&app_dir(app.handle()));
+            let args: Vec<String> = std::env::args().collect();
+            let closed = wallpaper::starts_closed(wallpaper::on(app.handle()), first, &args);
             app.manage(AppState {
                 geo: Mutex::new(GeoCache::load(dir.join("geo-cache.json"))),
                 config_path: dir.join("config.json"),
@@ -799,22 +805,25 @@ pub fn run() {
             deaths::watch(app_dir(app.handle()));
             panel::start(app.handle());
             deck::start(app.handle());
-            update::start(app.handle());
+            update::start(app.handle(), closed);
             wallpaper::start(app.handle());
             #[cfg(windows)]
             if let Err(e) = wallpaper::tray(app.handle()) {
                 eprintln!("tray: {e}");
             }
-            // Started at sign-in for the panel's sake: keep the main window out of the way. In
-            // wallpaper mode that is the tray; otherwise the taskbar. Minimized before it is hidden,
-            // because the page stops drawing its globe only when the window is minimized.
-            if std::env::args().any(|a| a == panel::BACKGROUND_FLAG) {
+            // The desktop is the app's face, so its window starts out of the way: in the tray in
+            // wallpaper mode, otherwise (started at sign-in for the panel's sake) in the taskbar.
+            // Minimized before it is hidden, because the page stops drawing its globe only when the
+            // window is minimized.
+            if closed {
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.minimize();
                     if wallpaper::on(app.handle()) {
                         let _ = main.hide();
                     }
                 }
+                #[cfg(windows)]
+                wallpaper::or_window(app.handle(), args.iter().any(|a| a == panel::BACKGROUND_FLAG));
             }
             // Fetch this month's database in the background when it is missing or stale.
             // The update is claimed here, before the webview loads, so the first lookup waits for it.
@@ -907,13 +916,21 @@ pub fn run() {
             wallpaper::wallpaper_status,
             wallpaper::wallpaper_set,
             wallpaper::wallpaper_active,
+            wallpaper::wallpaper_view,
             wallpaper::wallpaper_fit,
             wallpaper::wallpaper_open_app,
             wallpaper::wallpaper_satellites,
             wallpaper::wallpaper_satcat,
             wallpaper::wallpaper_launches,
             home::home_agents,
-            home::home_devices
+            home::home_devices,
+            home::home_name,
+            home::home_name_box,
+            home::home_naming,
+            home::home_naming_fit,
+            home::home_naming_close,
+            home::home_open_claude,
+            home::home_scan
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -62,11 +62,11 @@ pub enum Action {
 }
 
 /// A game always wins. Otherwise the update goes in by itself only when nobody is using the app:
-/// it was started in the background and its window was never brought up.
-pub fn decide(background_start: bool, window_in_use: bool, game: Option<&str>) -> Action {
+/// it started with its window closed, and the window is not up now.
+pub fn decide(closed_start: bool, window_in_use: bool, game: Option<&str>) -> Action {
     match game {
         Some(game) => Action::Wait(format!("{game} is running. The update installs once it closes.")),
-        None if background_start && !window_in_use => Action::Install,
+        None if closed_start && !window_in_use => Action::Install,
         None => Action::Offer,
     }
 }
@@ -81,7 +81,7 @@ fn supported() -> bool {
 }
 
 /// A game that is running or about to start, by name. Blocking: it asks the League client.
-fn game_now(dir: &Path) -> Option<String> {
+pub(crate) fn game_now(dir: &Path) -> Option<String> {
     crate::relay::game_busy(dir).map(|(game, _)| game).or_else(crate::panel::running_game)
 }
 
@@ -163,13 +163,13 @@ pub async fn update_install(app: AppHandle) -> Result<Status, String> {
 }
 
 /// Registers the update state and, in a build that can update, keeps looking for one.
-pub fn start(app: &AppHandle) {
+/// `closed`: the app started without its window, so nobody is there to press Update.
+pub fn start(app: &AppHandle, closed: bool) {
     app.manage(Arc::new(Updates::default()));
     if !supported() {
         return;
     }
     let app = app.clone();
-    let background = std::env::args().any(|a| a == crate::panel::BACKGROUND_FLAG);
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_CHECK);
         let mut checked: Option<Instant> = None;
@@ -179,7 +179,7 @@ pub fn start(app: &AppHandle) {
                 checked = Some(Instant::now());
             }
             let pending = state(&app).0.lock().unwrap().available.is_some();
-            if pending && decide(background, window_in_use(&app), game_now(&crate::app_dir(&app)).as_deref()) == Action::Install {
+            if pending && decide(closed, window_in_use(&app), game_now(&crate::app_dir(&app)).as_deref()) == Action::Install {
                 // On success the installer has taken over and this process is on its way out.
                 if let Err(e) = tauri::async_runtime::block_on(install(&app)) {
                     eprintln!("update: {e}");

@@ -1,11 +1,19 @@
-//! What is at this PC, for the wallpaper's home scene: the Claude sessions running here and the
-//! devices on its network. Only names leave this file. No address of any kind is returned, logged
-//! or sent anywhere, and the network is never scanned: the list is what the system already knows.
+//! What is at this PC, for the home view: the Claude sessions running here and the devices on its
+//! network. The page gets names, a number for each device, and at most the last part of an address.
+//! No full address of any kind is returned, logged or sent anywhere. The list is what the system
+//! already knows; the network is looked through only when Find devices is pressed (scan.rs).
 
+use crate::devices::{Kind, Store};
+use crate::scan::{self, Heard};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 /// A session whose turn ended longer ago than this is no longer "waiting": it was likely left open.
 const WAITING_MS: u64 = 12 * 3_600_000;
@@ -30,12 +38,22 @@ pub struct Agent {
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Device {
+    /// This app's own number for it. 0 is this PC.
+    pub id: u32,
     pub name: String,
     #[serde(rename = "self")]
     pub is_self: bool,
     pub router: bool,
-    /// Whether `name` is a real name, not "Device .NN".
+    /// Whether `name` is a real name, not "Unknown device".
     pub named: bool,
+    /// What it was said to be when it was named.
+    pub kind: Option<Kind>,
+    /// What it looks like from what it answered. A guess, and shown as one.
+    pub hint: Option<Kind>,
+    /// The open standard it says it speaks: "Matter" or "HomeKit".
+    pub speaks: Option<&'static str>,
+    /// The last part of its address, for a device with no name.
+    pub ends: Option<u8>,
 }
 
 /// One row of the system's neighbour table.
@@ -113,8 +131,9 @@ pub fn read_tail(path: &Path, max: u64) -> String {
 /// The Claude sessions running on this PC, from the files Claude keeps about them. With `said`
 /// off, no transcript is opened at all.
 #[tauri::command]
-pub async fn home_agents(said: bool) -> Vec<Agent> {
-    tauri::async_runtime::spawn_blocking(move || agents(said)).await.unwrap_or_default()
+pub async fn home_agents(window: WebviewWindow, said: bool) -> Result<Vec<Agent>, String> {
+    may(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || agents(said)).await.map_err(|e| e.to_string())
 }
 
 pub(crate) fn agents(said: bool) -> Vec<Agent> {
@@ -148,45 +167,355 @@ pub(crate) fn agents(said: bool) -> Vec<Agent> {
     out
 }
 
-/// This PC, then what the neighbour table holds, by name only.
-pub fn devices_from(me: &str, gateway: Option<Ipv4Addr>, rows: &[Neighbour], name_of: &dyn Fn(Ipv4Addr) -> Option<String>) -> Vec<Device> {
-    let mut out = vec![Device { name: me.to_string(), is_self: true, router: false, named: true }];
-    for r in rows {
-        // Left out: entries not seen lately, and group and broadcast addresses, which are not devices.
-        if !r.reachable || r.mac[0] & 1 == 1 || r.mac == [0; 6] {
-            continue;
-        }
+/// This PC, then what the neighbour table holds. A name given here wins over the network's own.
+pub fn devices_from(me: &str, gateway: Option<Ipv4Addr>, rows: &[Neighbour], store: &mut Store, heard: &HashMap<[u8; 6], Heard>, name_of: &dyn Fn(Ipv4Addr) -> Option<String>) -> Vec<Device> {
+    let mut out = vec![Device { id: 0, name: me.to_string(), is_self: true, router: false, named: true, kind: None, hint: None, speaks: None, ends: None }];
+    for r in rows.iter().filter(|r| is_device(r)) {
+        let id = store.id_of(r.mac);
+        let given = store.given(id);
         let router = Some(r.ip) == gateway;
-        let known = if router { None } else { name_of(r.ip) }.map(|n| n.split('.').next().unwrap_or("").to_string()).filter(|n| !n.is_empty());
+        let known = given.map(|d| d.name.clone()).or_else(|| {
+            if router {
+                return Some("Router".into());
+            }
+            name_of(r.ip).map(|n| n.split('.').next().unwrap_or("").to_string()).filter(|n| !n.is_empty() && !holds_address(n, r))
+        });
+        let heard = heard.get(&r.mac);
         out.push(Device {
-            named: router || known.is_some(),
-            name: if router { "Router".into() } else { known.unwrap_or_else(|| format!("Device .{}", r.ip.octets()[3])) },
+            id,
             is_self: false,
             router,
+            named: known.is_some(),
+            kind: given.map(|d| d.kind),
+            hint: heard.and_then(scan::hint),
+            speaks: heard.and_then(scan::speaks),
+            ends: known.is_none().then(|| r.ip.octets()[3]),
+            name: known.unwrap_or_else(|| "Unknown device".into()),
         });
     }
     out
 }
 
+/// Some routers name a device after its own address, which must not reach the page.
+fn holds_address(name: &str, r: &Neighbour) -> bool {
+    let plain: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let mac: String = r.mac.iter().map(|b| format!("{b:02x}")).collect();
+    let ip = r.ip.octets();
+    plain.contains(&mac) || plain.contains(&ip.map(|o| o.to_string()).concat()) || plain.contains(&ip.map(|o| format!("{o:03}")).concat())
+}
+
+/// Not: entries not seen lately, and group and broadcast addresses, which are not devices.
+fn is_device(r: &Neighbour) -> bool {
+    r.reachable && r.mac[0] & 1 == 0 && r.mac != [0; 6]
+}
+
+/// The names given to devices, and what they answered to the last look.
+#[derive(Default)]
+struct Known {
+    store: Option<Store>,
+    heard: HashMap<[u8; 6], Heard>,
+}
+
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+/// The device the naming box is open for.
+static NAMING: Mutex<Option<u32>> = Mutex::new(None);
+static LOOKING: AtomicBool = AtomicBool::new(false);
+/// The page hears this when a name was given in the naming box.
+const CHANGED: &str = "home-changed";
+const NAMING_WINDOW: &str = "naming";
+
+/// Runs `f` with what is known, read from the file the first time.
+fn with_known<T>(app: &AppHandle, f: impl FnOnce(&mut Store, &mut HashMap<[u8; 6], Heard>) -> T) -> Result<T, String> {
+    let mut all: MutexGuard<Option<Known>> = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let k = all.get_or_insert_with(Default::default);
+    if k.store.is_none() {
+        k.store = Some(crate::devices::load(&crate::app_dir(app)).map_err(|e| format!("The saved names can't be read just now: {e}"))?);
+    }
+    Ok(f(k.store.get_or_insert_default(), &mut k.heard))
+}
+
+/// Only the windows that show the home view may change it or look round the network.
+fn may(label: &str) -> Result<(), String> {
+    if label == "main" || label == NAMING_WINDOW || label.starts_with("wallpaper-") {
+        Ok(())
+    } else {
+        Err("Not from this window.".into())
+    }
+}
+
 /// The devices this PC has lately seen on its network.
 #[tauri::command]
-pub async fn home_devices() -> Vec<Device> {
-    tauri::async_runtime::spawn_blocking(devices).await.unwrap_or_default()
+pub async fn home_devices(app: AppHandle, window: WebviewWindow) -> Result<Vec<Device>, String> {
+    may(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || devices(&app)).await.map_err(|e| e.to_string())?
+}
+
+/// Gives a device a name and says what it is.
+#[tauri::command]
+pub fn home_name(app: AppHandle, window: WebviewWindow, id: u32, name: String, kind: Kind) -> Result<(), String> {
+    may(window.label())?;
+    with_known(&app, |store, _| {
+        let before = store.clone();
+        store.rename(id, &name, kind)?;
+        crate::devices::save(&crate::app_dir(&app), store).inspect_err(|_| *store = before)
+    })??;
+    count_again();
+    let _ = app.emit(CHANGED, ());
+    if window.label() == NAMING_WINDOW {
+        let _ = window.close();
+    }
+    Ok(())
+}
+
+/// What is known of a device, for the naming box to start from.
+#[derive(Serialize)]
+pub struct Naming {
+    pub id: u32,
+    /// The name it has now, from here or from the network. Empty when it has none.
+    pub name: String,
+    /// What it was said to be, or else what it looks like.
+    pub kind: Option<Kind>,
+    /// The last part of its address, for a device with no name.
+    pub ends: Option<u8>,
+}
+
+fn naming_of(id: u32, given: Option<&crate::devices::Known>, seen: Option<&Device>) -> Naming {
+    Naming {
+        id,
+        name: given.map(|d| d.name.clone()).or_else(|| seen.filter(|d| d.named).map(|d| d.name.clone())).unwrap_or_default(),
+        kind: given.map(|d| d.kind).or_else(|| seen.and_then(|d| d.hint)),
+        ends: seen.and_then(|d| d.ends),
+    }
+}
+
+/// How big the naming box is at Windows' own text size.
+const NAMING_SIZE: (f64, f64) = (380.0, 214.0);
+
+/// The naming box's size for a page drawn at `dpr` on a display of this `scale`. Windows' text size
+/// enlarges the page but not its window, which would cut off the buttons.
+fn naming_size(dpr: f64, scale: f64) -> (f64, f64) {
+    let text = if dpr > 0.0 && scale > 0.0 { (dpr / scale).max(1.0) } else { 1.0 };
+    (NAMING_SIZE.0 * text, NAMING_SIZE.1 * text)
+}
+
+/// The naming box reports the scale it was drawn at, and its window grows to fit.
+#[tauri::command]
+pub fn home_naming_fit(window: WebviewWindow, dpr: f64) -> Result<(), String> {
+    if window.label() != NAMING_WINDOW {
+        return Err("Not from this window.".into());
+    }
+    let (w, h) = naming_size(dpr, window.scale_factor().map_err(|e| e.to_string())?);
+    if (w, h) == NAMING_SIZE {
+        return Ok(());
+    }
+    window.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window.center().map_err(|e| e.to_string())
+}
+
+/// Opens the naming box: a small window of its own, because the wallpaper is never sent the keyboard.
+#[tauri::command]
+pub async fn home_name_box(app: AppHandle, window: WebviewWindow, id: u32) -> Result<(), String> {
+    may(window.label())?;
+    *NAMING.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+    if let Some(open) = app.get_webview_window(NAMING_WINDOW) {
+        let _ = app.emit_to(NAMING_WINDOW, "naming-for", ());
+        return open.set_focus().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, NAMING_WINDOW, tauri::WebviewUrl::App("naming.html".into()))
+        .title("Name this device")
+        .inner_size(NAMING_SIZE.0, NAMING_SIZE.1)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .center()
+        .background_color(tauri::webview::Color(0, 0, 0, 255))
+        .build()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Which device the naming box is for.
+#[tauri::command]
+pub async fn home_naming(app: AppHandle, window: WebviewWindow) -> Result<Option<Naming>, String> {
+    may(window.label())?;
+    let Some(id) = *NAMING.lock().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || {
+        // A device that has left the network since can still be renamed.
+        let seen = devices(&app).unwrap_or_default();
+        with_known(&app, |store, _| Some(naming_of(id, store.given(id), seen.iter().find(|d| d.id == id))))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn home_naming_close(window: WebviewWindow) {
+    if window.label() == NAMING_WINDOW {
+        let _ = window.close();
+    }
+}
+
+/// Home at a glance, for the mini screen. Names of sessions and counts, never what was said: the
+/// small screen is in view of anyone at the desk.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Glance {
+    /// The sessions waiting, the newest first, and how many there wasn't room for.
+    pub waiting: Vec<String>,
+    pub more: usize,
+    /// When the newest of them began to wait, in Unix milliseconds.
+    pub since: Option<u64>,
+    pub working: usize,
+    pub devices: usize,
+    pub unnamed: usize,
+    /// Find devices is looking.
+    pub looking: bool,
+}
+
+const GLANCE_NAMES: usize = 4;
+/// Reading the sessions lists every process, so the mini screen and the deck share one look.
+const AGENTS_EVERY: Duration = Duration::from_secs(5);
+const DEVICES_EVERY: Duration = Duration::from_secs(60);
+static RECENT: Mutex<Option<(Instant, Vec<Agent>)>> = Mutex::new(None);
+/// How many devices there are, and how many have no name. Empty when it has to be counted again.
+static COUNTED: Mutex<Option<(Instant, usize, usize)>> = Mutex::new(None);
+
+/// What `f` does with the sessions, read again only when the last look is old. Without what they said.
+pub(crate) fn recent<T>(f: impl FnOnce(&[Agent]) -> T) -> T {
+    let mut slot = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_none_or(|(at, _)| at.elapsed() >= AGENTS_EVERY) {
+        *slot = Some((Instant::now(), agents(false)));
+    }
+    f(slot.as_ref().map_or(&[], |(_, a)| a))
+}
+
+fn count_again() {
+    *COUNTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+pub fn glance_of(agents: &[Agent], devices: usize, unnamed: usize, looking: bool) -> Glance {
+    let mut waiting: Vec<&Agent> = agents.iter().filter(|a| a.state == "waiting").collect();
+    waiting.sort_by_key(|a| std::cmp::Reverse(a.since));
+    Glance {
+        since: waiting.first().map(|a| a.since),
+        more: waiting.len().saturating_sub(GLANCE_NAMES),
+        waiting: waiting.iter().take(GLANCE_NAMES).map(|a| a.name.clone()).collect(),
+        working: agents.iter().filter(|a| a.state == "working").count(),
+        devices,
+        unnamed,
+        looking,
+    }
+}
+
+/// Blocking: it reads the process list and the neighbour table when the last look is old.
+pub fn glance(app: &AppHandle) -> Glance {
+    let mut slot = COUNTED.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none_or(|(at, ..)| at.elapsed() >= DEVICES_EVERY) {
+        if let Ok(all) = devices(app) {
+            *slot = Some((Instant::now(), all.len(), all.iter().filter(|d| !d.named).count()));
+        }
+    }
+    let (devices, unnamed) = slot.map_or((0, 0), |(_, all, unnamed)| (all, unnamed));
+    drop(slot);
+    recent(|a| glance_of(a, devices, unnamed, LOOKING.load(Ordering::Relaxed)))
+}
+
+/// Brings up the Claude app, where the waiting sessions are.
+#[tauri::command]
+pub fn home_open_claude(window: WebviewWindow) -> Result<(), String> {
+    may(window.label())?;
+    crate::deck::open_claude().map(drop)
+}
+
+/// What a look round the network came to.
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct Found {
+    /// Nothing was looked at: this network hasn't been said to be home yet.
+    pub ask: bool,
+    /// Devices that were not on the list before.
+    pub new: usize,
+    /// A game started, so it ended early.
+    pub cut_short: bool,
+}
+
+/// Find devices: looks round the home network once. Never during a game, never twice at once, and on
+/// a network not looked at before only once it was said to be home (`is_home`).
+#[tauri::command]
+pub async fn home_scan(app: AppHandle, window: WebviewWindow, is_home: bool) -> Result<Found, String> {
+    may(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || find(&app, is_home)).await.map_err(|e| e.to_string())?
+}
+
+/// Lets the next look start, however this one ended.
+struct Looking;
+impl Drop for Looking {
+    fn drop(&mut self) {
+        LOOKING.store(false, Ordering::Release);
+    }
+}
+
+fn find(app: &AppHandle, is_home: bool) -> Result<Found, String> {
+    // The list comes from Windows' own neighbour table: elsewhere there is nothing to add to.
+    if !cfg!(windows) {
+        return Err("Finding devices works on Windows only for now.".into());
+    }
+    let dir = crate::app_dir(app);
+    scan::allowed(crate::update::game_now(&dir).as_deref(), false)?;
+    scan::allowed(None, LOOKING.swap(true, Ordering::AcqRel))?;
+    let _looking = Looking;
+    let (me, prefix) = scan::here().ok_or("This PC isn't connected to a network.")?;
+    let targets = scan::targets(me, prefix)?;
+    // Without a router of its own this is a VPN's tunnel, not a home.
+    let (gateway, seen) = neighbours().ok_or("This PC isn't connected to a network.")?;
+    let router = seen.iter().find(|r| Some(r.ip) == gateway && r.mac != [0; 6]).map(|r| r.mac).ok_or("No home router found. If a VPN is on, turn it off and try again.")?;
+    if with_known(app, |store, _| store.home)? != Some(router) {
+        if !is_home {
+            return Ok(Found { ask: true, ..Default::default() });
+        }
+        with_known(app, |store, _| {
+            store.home = Some(router);
+            crate::devices::save(&dir, store)
+        })??;
+    }
+    let rows = || -> Vec<Neighbour> {
+        neighbours().map(|(_, r)| r).unwrap_or_default().into_iter().filter(is_device).collect()
+    };
+    let before: HashSet<[u8; 6]> = rows().iter().map(|r| r.mac).collect();
+    let cut_short = AtomicBool::new(false);
+    let answers = scan::look(me, &targets, || {
+        let game = crate::update::game_now(&dir).is_some();
+        cut_short.fetch_or(game, Ordering::Relaxed);
+        game
+    });
+    // An answer is kept under the device's hardware address: its network address can move.
+    let after = rows();
+    with_known(app, |_, heard| heard.extend(after.iter().filter_map(|r| answers.get(&r.ip).map(|h| (r.mac, h.clone())))))?;
+    count_again();
+    let new = after.iter().map(|r| r.mac).collect::<HashSet<_>>().difference(&before).count();
+    Ok(Found { ask: false, new, cut_short: cut_short.into_inner() })
 }
 
 #[cfg(not(windows))]
-fn devices() -> Vec<Device> {
-    Vec::new()
+fn neighbours() -> Option<(Option<Ipv4Addr>, Vec<Neighbour>)> {
+    None
 }
 
 #[cfg(windows)]
-fn devices() -> Vec<Device> {
+use win::neighbours;
+
+#[cfg(not(windows))]
+fn devices(_: &AppHandle) -> Result<Vec<Device>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(windows)]
+fn devices(app: &AppHandle) -> Result<Vec<Device>, String> {
     let me = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into());
     // No way out (offline): this PC alone.
-    let Some((gateway, rows)) = win::neighbours() else { return devices_from(&me, None, &[], &|_| None) };
+    let (gateway, rows) = neighbours().unwrap_or_default();
     let keys: Vec<names::Key> = rows.iter().filter(|r| r.reachable && Some(r.ip) != gateway).map(|r| (r.ip, r.mac)).collect();
     names::look_up(&keys);
-    devices_from(&me, gateway, &rows, &|ip| keys.iter().find(|k| k.0 == ip).and_then(names::of))
+    with_known(app, |store, heard| devices_from(&me, gateway, &rows, store, heard, &|ip| keys.iter().find(|k| k.0 == ip).and_then(names::of)))
 }
 
 /// Device names by reverse lookup. Each device is asked about once for the life of the app, all
@@ -295,6 +624,15 @@ mod tests {
     }
 
     #[test]
+    fn the_naming_box_grows_with_windows_text_size() {
+        assert_eq!(naming_size(1.5, 1.5), (380.0, 214.0));
+        let (w, h) = naming_size(1.8, 1.5);
+        assert!((w - 456.0).abs() < 0.01 && (h - 256.8).abs() < 0.01, "{w} x {h}");
+        assert_eq!(naming_size(0.0, 1.5), (380.0, 214.0), "nonsense changes nothing");
+        assert_eq!(naming_size(1.5, 0.0), (380.0, 214.0));
+    }
+
+    #[test]
     fn busy_is_working() {
         assert_eq!(agent_from(&s("busy", NOW), Some(5000), NOW, "").unwrap().state, "working");
     }
@@ -378,29 +716,96 @@ mod tests {
         Neighbour { ip: Ipv4Addr::new(192, 0, 2, last), mac: [mac0, 0, 0x5e, 1, 2, 3], reachable: ok }
     }
 
+    fn list(me: &str, gateway: Option<Ipv4Addr>, rows: &[Neighbour], name_of: &dyn Fn(Ipv4Addr) -> Option<String>) -> Vec<Device> {
+        devices_from(me, gateway, rows, &mut Store::default(), &HashMap::new(), name_of)
+    }
+
+    #[test]
+    fn a_given_name_wins_over_the_networks() {
+        let (mut store, rows) = (Store::default(), [n(7, 2, true)]);
+        let id = store.id_of(rows[0].mac);
+        let network = |_: Ipv4Addr| Some("sample-cam.lan".to_string());
+        assert_eq!(devices_from("PC", None, &rows, &mut store, &HashMap::new(), &network)[1].name, "sample-cam");
+        store.rename(id, "Porch", Kind::Camera).unwrap();
+        let d = devices_from("PC", None, &rows, &mut store, &HashMap::new(), &network);
+        assert_eq!((d[1].id, d[1].name.as_str(), d[1].kind, d[1].ends), (id, "Porch", Some(Kind::Camera), None));
+    }
+
+    #[test]
+    fn a_name_made_of_its_address_is_no_name() {
+        for name in ["192-0-2-7", "dhcp-192-000-002-007", "cam-02005e010203", "02-00-5E-01-02-03"] {
+            let d = list("PC", None, &[n(7, 2, true)], &|_| Some(name.into()));
+            assert_eq!((d[1].name.as_str(), d[1].named), ("Unknown device", false), "{name}");
+        }
+        assert!(list("PC", None, &[n(7, 2, true)], &|_| Some("tv-2020".into()))[1].named);
+    }
+
+    #[test]
+    fn the_glance_names_the_newest_waits_and_says_nothing_more() {
+        let agent = |name: &str, state, since| Agent { name: name.into(), project: "p".into(), state, said: "secret".into(), since };
+        let g = glance_of(&[agent("a", "waiting", 1), agent("w", "working", 9), agent("b", "waiting", 5), agent("c", "waiting", 2), agent("d", "waiting", 3), agent("e", "waiting", 4), agent("i", "idle", 99)], 6, 2, false);
+        assert_eq!((g.waiting.clone(), g.more, g.since, g.working), (["b", "e", "d", "c"].map(String::from).to_vec(), 1, Some(5), 1));
+        assert!(!serde_json::to_string(&g).unwrap().contains("secret"));
+        assert_eq!(glance_of(&[], 0, 0, false), Glance::default());
+    }
+
+    #[test]
+    fn a_guess_is_a_hint_and_not_a_kind() {
+        let rows = [n(7, 2, true)];
+        let heard = HashMap::from([(rows[0].mac, Heard { ports: vec![554], ..Default::default() })]);
+        let d = devices_from("PC", None, &rows, &mut Store::default(), &heard, &|_| None);
+        assert_eq!((d[1].hint, d[1].kind, d[1].named), (Some(Kind::Camera), None, false));
+    }
+
+    #[test]
+    fn the_naming_box_starts_from_what_is_known() {
+        let rows = [n(7, 2, true)];
+        let heard = HashMap::from([(rows[0].mac, Heard { ports: vec![554], ..Default::default() })]);
+        let mut store = Store::default();
+        let id = store.id_of(rows[0].mac);
+        let unnamed = devices_from("PC", None, &rows, &mut store, &heard, &|_| None);
+        let b = naming_of(id, store.given(id), Some(&unnamed[1]));
+        assert_eq!((b.name.as_str(), b.kind, b.ends), ("", Some(Kind::Camera), Some(7)), "the guess, to be agreed with");
+        let network = devices_from("PC", None, &rows, &mut store, &heard, &|_| Some("sample-cam".into()));
+        assert_eq!(naming_of(id, store.given(id), Some(&network[1])).name, "sample-cam");
+        store.rename(id, "Porch", Kind::Light).unwrap();
+        let b = naming_of(id, store.given(id), None);
+        assert_eq!((b.name.as_str(), b.kind, b.ends), ("Porch", Some(Kind::Light), None), "what was said wins, even once it has left");
+    }
+
+    #[test]
+    fn only_the_home_views_windows_may_act() {
+        for ok in ["main", "naming", "wallpaper-0", "wallpaper-12"] {
+            assert!(may(ok).is_ok(), "{ok}");
+        }
+        for no in ["panel", "wallpaper", ""] {
+            assert!(may(no).is_err(), "{no}");
+        }
+    }
+
     #[test]
     fn this_pc_is_first_and_self() {
-        let d = devices_from("SAMPLE-PC", None, &[], &|_| None);
+        let d = list("SAMPLE-PC", None, &[], &|_| None);
         assert_eq!(d.len(), 1);
         assert!(d[0].is_self && d[0].name == "SAMPLE-PC");
     }
 
     #[test]
     fn gateway_is_router() {
-        let d = devices_from("PC", Some(Ipv4Addr::new(192, 0, 2, 1)), &[n(1, 2, true)], &|_| None);
+        let d = list("PC", Some(Ipv4Addr::new(192, 0, 2, 1)), &[n(1, 2, true)], &|_| None);
         assert!(d[1].router && d[1].named && d[1].name == "Router");
     }
 
     #[test]
     fn unnamed_uses_last_octet_only() {
-        let d = devices_from("PC", None, &[n(42, 2, true)], &|_| None);
-        assert_eq!(d[1].name, "Device .42");
+        let d = list("PC", None, &[n(42, 2, true)], &|_| None);
+        assert_eq!((d[1].name.as_str(), d[1].ends), ("Unknown device", Some(42)));
         assert!(!d[1].named);
     }
 
     #[test]
     fn name_drops_domain() {
-        let d = devices_from("PC", None, &[n(7, 2, true)], &|_| Some("sample-tv.lan".into()));
+        let d = list("PC", None, &[n(7, 2, true)], &|_| Some("sample-tv.lan".into()));
         assert_eq!(d[1].name, "sample-tv");
         assert!(d[1].named);
     }
@@ -413,12 +818,12 @@ mod tests {
             Neighbour { ip: Ipv4Addr::new(192, 0, 2, 8), mac: [0; 6], reachable: true },
             n(10, 2, false),
         ];
-        assert_eq!(devices_from("PC", None, &rows, &|_| None).len(), 1);
+        assert_eq!(list("PC", None, &rows, &|_| None).len(), 1);
     }
 
     #[test]
     fn no_address_in_output() {
-        let d = devices_from("PC", None, &[n(42, 2, true)], &|_| None);
+        let d = list("PC", None, &[n(42, 2, true)], &|_| None);
         let json = serde_json::to_string(&d).unwrap();
         assert!(!json.contains("192.0.2"));
         assert!(json.contains("\"self\":true"));

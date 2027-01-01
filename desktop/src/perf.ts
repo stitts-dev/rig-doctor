@@ -47,12 +47,11 @@ export function drawingFor(where: "app" | "wallpaper", p: Perf): Drawing {
 }
 
 /** Applies the settings to a page's globe now and on every change, made here or in the other window. */
-export function followPerf(where: "app" | "wallpaper", globe: RouteGlobe, also?: (d: Drawing) => void): void {
+export function followPerf(where: "app" | "wallpaper", globe: RouteGlobe): void {
   const apply = (): void => {
     const d = drawingFor(where, readPerf());
     capFrames(d.fps);
     globe.setDrawing(d.ratio, d.damping);
-    also?.(d);
   };
   apply();
   window.addEventListener("storage", (e) => e.key === KEY && apply());

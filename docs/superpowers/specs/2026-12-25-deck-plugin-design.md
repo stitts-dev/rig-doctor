@@ -31,7 +31,7 @@ Each key is an icon with a word or two under it. Grey means off or nothing to sh
 
 | Key | Shows | Press | Hold |
 |---|---|---|---|
-| Claude | Sessions waiting, or working; white when one starts waiting, until pressed or answered | Opens Claude | - |
+| Claude | Sessions waiting, or working; white when one starts waiting, until pressed or answered | Opens Claude | Mini screen shows Home, with the names |
 | Network | White with "Spike", "Lost" or "Offline" | Panel shows Network | - |
 | Hardware | White with "GPU hot" at 85 °C | Panel shows Hardware | - |
 | Mini screen | "Auto" or "Held" | Next page, held | Back to Auto |
@@ -42,7 +42,7 @@ Each key is an icon with a word or two under it. Grey means off or nothing to sh
 | Put back | - | Undoes the last arrangement | - |
 | Clip | "Clips off", "Save clip", "Saved" | Starts NVIDIA Instant Replay when it is off, else saves a clip | Stops it |
 | Match | Game time, K/D/A, CS per minute, from League's Live Client Data API | Opens Rig Doctor | - |
-| Globe wallpaper | On or off | Turns it on or off | - |
+| Globe wallpaper | "World" or "Home", the view the desktop is on; "Globe off" | Goes to the other view, or turns the wallpaper on | Turns it off |
 
 - Arranging takes the windows on the screen in use, last used first. It never brings one to the front, and leaves alone anything that fills the screen (a game, a video) and windows running as administrator.
 - Spike **[call]**: last reply is 30 ms or more above the one-minute average.

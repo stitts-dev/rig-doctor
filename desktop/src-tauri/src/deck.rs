@@ -30,8 +30,7 @@ const STALE_MS: u64 = 5000;
 /// A reply this far above the last minute's average is a spike.
 const SPIKE_MS: f64 = 30.0;
 const GPU_HOT_C: u32 = 85;
-/// Counting Claude sessions reads the process list, and the match race reads the match log.
-const AGENTS_EVERY: Duration = Duration::from_secs(5);
+/// The match race reads the match log.
 const RACE_EVERY: Duration = Duration::from_secs(60);
 /// How often the running League match is read.
 const MATCH_EVERY: Duration = Duration::from_secs(3);
@@ -224,7 +223,6 @@ fn cached<T: Clone>(slot: &Cached<T>, every: Duration, make: impl FnOnce() -> T)
 struct App {
     app: AppHandle,
     dir: PathBuf,
-    agents: Cached<Sessions>,
     race: Cached<Option<MatchRace>>,
     checking: AtomicBool,
     work: Vec<crate::desk::Program>,
@@ -253,13 +251,13 @@ impl App {
 
 /// Claude's desktop app is a packaged app, so it is opened by its package's id.
 #[cfg(windows)]
-fn open_claude() -> Result<Value, String> {
+pub(crate) fn open_claude() -> Result<Value, String> {
     std::process::Command::new("explorer.exe").arg(r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude").spawn().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[cfg(not(windows))]
-fn open_claude() -> Result<Value, String> {
+pub(crate) fn open_claude() -> Result<Value, String> {
     Err("Only on Windows.".into())
 }
 
@@ -268,7 +266,7 @@ impl Host for App {
         let panel = self.app.state::<Arc<Panel>>();
         let snap = crate::panel::read(&panel)?;
         let shown = *panel.shown.lock().map_err(|e| e.to_string())?;
-        let agents = cached(&self.agents, AGENTS_EVERY, || sessions_of(&crate::home::agents(false)))?;
+        let agents = crate::home::recent(sessions_of);
         let race = cached(&self.race, RACE_EVERY, || {
             let relays = crate::relay::list(&self.dir).ok()?;
             Some(crate::route_auto::race(&crate::matches::read_log(&self.dir), &crate::route_auto::candidates(&relays)))
@@ -278,12 +276,13 @@ impl Host for App {
         state["desktop"] = json!(crate::desk::desktops().map(|d| json!({ "name": d.name(), "code": d.on_code() })));
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
-        state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
+        state["globe"] = json!({ "on": crate::wallpaper::on(&self.app), "home": crate::wallpaper::at_home(&self.app) });
         Ok(state)
     }
 
     fn act(&self, path: &str) -> Option<Result<Value, String>> {
         Some(match path {
+            "/panel/home" => self.hold(|_| Ok(Some(Page::Home))),
             "/panel/net" => self.hold(|_| Ok(Some(Page::Net))),
             "/panel/sys" => self.hold(|_| Ok(Some(Page::Sys))),
             "/panel/next" => self.hold(|p| {
@@ -302,7 +301,9 @@ impl Host for App {
             "/mic" => crate::desk::toggle_mic().map(|muted| json!({ "ok": true, "muted": muted })),
             "/clip" => crate::desk::clip().map(|saved| json!({ "ok": true, "saved": saved })),
             "/clip/stop" => crate::desk::stop_replay().map(|_| json!({ "ok": true })),
-            "/globe" => crate::wallpaper::wallpaper_set(self.app.clone(), !crate::wallpaper::on(&self.app)).map(|s| json!({ "ok": true, "on": s.on })),
+            // The wallpaper's two views. When it is off, a press brings it back.
+            "/globe" => crate::wallpaper::flip(&self.app).map(|_| json!({ "ok": true })),
+            "/globe/off" => crate::wallpaper::set(&self.app, false).map(|s| json!({ "ok": true, "on": s.on })),
             "/work" => crate::desk::toggle_work(&self.work).map(|_| json!({ "ok": true })),
             _ => return None,
         })
@@ -325,7 +326,7 @@ pub fn start(app: &AppHandle) {
         Err(e) => return eprintln!("deck: port {}: {e}", set.port),
     };
     let game = Arc::new(Mutex::new(None));
-    let host = Arc::new(App { app: app.clone(), dir, agents: Mutex::default(), race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
+    let host = Arc::new(App { app: app.clone(), dir, race: Mutex::default(), checking: AtomicBool::new(false), work: set.work, game: game.clone() });
     std::thread::spawn(move || watch_match(game));
     if set.auto_clip {
         std::thread::spawn(crate::desk::follow_games);
@@ -459,7 +460,7 @@ mod tests {
     #[test]
     fn quick_presses_step_from_the_held_page() {
         let first = next_page(None, Page::Clock);
-        assert_eq!((first, next_page(Some(first), Page::Clock)), (Page::Net, Page::Sys));
+        assert_eq!((first, next_page(Some(first), Page::Clock)), (Page::Home, Page::Net));
         let v = state(&Snapshot { hold: Some(Page::Net), ..snap() });
         assert_eq!(v["panel"], json!({ "page": "net", "held": true }));
     }

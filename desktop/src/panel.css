@@ -28,6 +28,7 @@ b { font-weight: 700; }
 /* Pages are stacked and cross-fade, so nothing jumps when the panel moves on. */
 .page { position: absolute; inset: 112px 30px 44px; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; transition: opacity 0.35s; pointer-events: none; }
 #stage[data-page="clock"] #page-clock,
+#stage[data-page="home"] #page-home,
 #stage[data-page="net"] #page-net,
 #stage[data-page="sys"] #page-sys { opacity: 1; }
 
@@ -38,6 +39,12 @@ b { font-weight: 700; }
 .cell { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cell b { font-size: 34px; line-height: 1.15; white-space: nowrap; }
 .cell b small { font-size: 0.55em; font-weight: 400; color: var(--ink-3); margin-left: 0.25em; }
+
+/* Read from across the desk: four names at most, and one alone gets the room. */
+#homeNames { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0; list-style: none; min-height: 0; }
+#homeNames li { font-size: 38px; line-height: 1.2; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#homeNames li:only-child { font-size: 60px; }
+#homeNames li.quiet { color: var(--ink-3); font-weight: 400; }
 
 .big { font-size: 128px; font-weight: 700; line-height: 1; letter-spacing: -0.03em; white-space: nowrap; }
 .big small { font-size: 0.32em; font-weight: 400; color: var(--ink-3); margin-left: 0.3em; letter-spacing: 0; }
@@ -61,7 +68,7 @@ b { font-weight: 700; }
 #note { font-size: 13px; }
 
 /* Numbers that are no longer being refreshed go grey; the clock keeps its own time. */
-#stage.stale .page b, #stage.stale .big, #stage.stale #spark, #stage.stale .bar { opacity: 0.35; }
+#stage.stale .page b, #stage.stale .big, #stage.stale #spark, #stage.stale .bar, #stage.stale #homeNames { opacity: 0.35; }
 .meter.off .meter-head b { color: var(--ink-3); font-weight: 400; font-size: 18px; letter-spacing: 0.14em; text-transform: uppercase; }
 
 @media (prefers-reduced-motion: reduce) {

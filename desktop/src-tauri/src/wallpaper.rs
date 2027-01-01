@@ -1,4 +1,4 @@
-//! Wallpaper mode (Windows, off until asked for): the globe drawn on the desktop of the main
+//! Wallpaper mode (Windows, on from the first start): the globe drawn on the desktop of the main
 //! display, behind the icons, where it can be dragged and hovered like the one in the app.
 //!
 //! It must cost close to nothing while nobody can see it. The page draws and looks up connections
@@ -21,9 +21,15 @@ const LABEL: &str = "wallpaper";
 const PAGE: &str = "wallpaper.html";
 /// The setting is a file: there when wallpaper mode is on.
 const FLAG: &str = "wallpaper-on";
+/// There when it was turned off, so off can be told from never decided.
+const OFF: &str = "wallpaper-off";
+/// Files an earlier version leaves behind once it has been used.
+const USED: [&str; 3] = ["config.json", "geo-cache.json", "geoip"];
 /// The page hears this, with `true` when the desktop is showing and `false` when it is covered.
 #[cfg_attr(not(windows), allow(dead_code))]
 const EVENT: &str = "wallpaper-active";
+/// The page hears this from the deck's Globe key, with `true` for Home and `false` for World.
+const VIEW: &str = "wallpaper-view";
 
 #[derive(Default)]
 pub struct Wallpaper {
@@ -33,6 +39,8 @@ pub struct Wallpaper {
     active: AtomicBool,
     /// The page is being sent the mouse.
     interactive: AtomicBool,
+    /// The page is on Home, not World.
+    home: AtomicBool,
     /// How many windows Explorer has taken so far.
     lost: AtomicU32,
 }
@@ -76,16 +84,100 @@ pub fn wallpaper_status(app: AppHandle) -> Status {
 /// Turns wallpaper mode on or off. The loop acts on it within a second.
 #[tauri::command]
 pub fn wallpaper_set(app: AppHandle, on: bool) -> Result<Status, String> {
-    let path = flag(&app);
-    if on {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let s = set(&app, on)?;
+    // Turned off from its own menu with the window closed, the app would be gone from sight.
+    if !on {
+        use tauri::Manager;
+        if app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true)) {
+            wallpaper_open_app(app)?;
         }
-        std::fs::write(&path, b"").map_err(|e| e.to_string())?;
-    } else if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
     }
-    Ok(Status { on, ..status(&app) })
+    Ok(s)
+}
+
+/// The setting alone. The deck's Globe key uses it: a key press must not bring up a window.
+pub fn set(app: &AppHandle, on: bool) -> Result<Status, String> {
+    write(&crate::app_dir(app), on).map_err(|e| e.to_string())?;
+    Ok(Status { on, ..status(app) })
+}
+
+fn write(dir: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let (yes, no) = if on { (FLAG, OFF) } else { (OFF, FLAG) };
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(yes), b"")?;
+    if dir.join(no).exists() {
+        std::fs::remove_file(dir.join(no))?;
+    }
+    Ok(())
+}
+
+/// Decides the setting once, before anything else writes to the folder: on for a new install. Where
+/// the app was used before without the wallpaper it stays off, since it may have been turned off.
+/// True on the very first start.
+pub fn settle(dir: &std::path::Path) -> bool {
+    if dir.join(FLAG).exists() || dir.join(OFF).exists() {
+        return false;
+    }
+    let new = !USED.iter().any(|f| dir.join(f).exists());
+    if let Err(e) = write(dir, new) {
+        eprintln!("wallpaper: {e}");
+    }
+    new
+}
+
+/// Whether the app's own window stays closed when it starts. The desktop is the app's face, so it
+/// does whenever the wallpaper is on, except on the very first start, when an app that showed no
+/// window would look broken, and when the window is asked for by name.
+pub fn starts_closed(on: bool, first: bool, args: &[String]) -> bool {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    !has(WINDOW_FLAG) && (has(crate::panel::BACKGROUND_FLAG) || (on && !first))
+}
+
+/// Starts the app with its window open: for testing.
+pub const WINDOW_FLAG: &str = "--window";
+
+/// Opens the window after all if the wallpaper hasn't come up by now: the app must never be
+/// running with nothing to see.
+#[cfg(windows)]
+pub fn or_window(app: &AppHandle, quietly: bool) {
+    use tauri::Manager;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        if on(&app) && !app.state::<Arc<Wallpaper>>().showing.load(Ordering::Relaxed) {
+            // At sign-in only its taskbar button comes back: the window is still minimized.
+            let _ = match app.get_webview_window("main") {
+                Some(main) if quietly => main.show().map_err(|e| e.to_string()),
+                _ => wallpaper_open_app(app),
+            };
+        }
+    });
+}
+
+/// The page says which of its views is up.
+#[tauri::command]
+pub fn wallpaper_view(app: AppHandle, window: tauri::WebviewWindow, home: bool) {
+    use tauri::Manager;
+    let w = app.state::<Arc<Wallpaper>>();
+    // A window Explorer took may still have a word to say. Only the one in use counts.
+    if window.label() == w.label() {
+        w.home.store(home, Ordering::Relaxed);
+    }
+}
+
+pub fn at_home(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.state::<Arc<Wallpaper>>().home.load(Ordering::Relaxed)
+}
+
+/// World to Home and back, or the wallpaper itself when it is off.
+pub fn flip(app: &AppHandle) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+    if !on(app) {
+        return set(app, true).map(drop);
+    }
+    let w = app.state::<Arc<Wallpaper>>();
+    app.emit_to(w.label(), VIEW, !w.home.load(Ordering::Relaxed)).map_err(|e| e.to_string())
 }
 
 /// Asked by the page when it loads, since it may have missed the event.
@@ -480,6 +572,7 @@ fn keep(app: &AppHandle, state: &Wallpaper, game: &mut Option<(bool, std::time::
         state.showing.store(false, Ordering::Relaxed);
         state.active.store(false, Ordering::Relaxed);
         state.interactive.store(false, Ordering::Relaxed);
+        state.home.store(false, Ordering::Relaxed);
     };
     if !flag(app).exists() {
         if let Some(w) = window {
@@ -552,6 +645,39 @@ fn keep(app: &AppHandle, state: &Wallpaper, game: &mut Option<(bool, std::time::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_from_the_first_start_but_never_turned_back_on() {
+        let dir = std::env::temp_dir().join(format!("rig-doctor-wallpaper-{}", std::process::id()));
+        let fresh = || {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+        };
+        let is_on = || dir.join(FLAG).exists();
+        fresh();
+        assert!(settle(&dir) && is_on(), "a new install");
+        assert!(!settle(&dir) && is_on(), "only the first start is the first");
+        write(&dir, false).unwrap();
+        assert!(!settle(&dir) && !is_on(), "turned off stays off");
+        fresh();
+        std::fs::write(dir.join("config.json"), "{}").unwrap();
+        assert!(!settle(&dir) && !is_on(), "used before without it");
+        fresh();
+        std::fs::write(dir.join("config.json"), "{}").unwrap();
+        std::fs::write(dir.join(FLAG), "").unwrap();
+        assert!(!settle(&dir) && is_on(), "used before with it");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_window_stays_closed_only_when_the_desktop_shows_the_app() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(starts_closed(true, false, &a(&["app"])));
+        assert!(!starts_closed(true, true, &a(&["app"])), "the very first start");
+        assert!(!starts_closed(false, false, &a(&["app"])), "no wallpaper");
+        assert!(starts_closed(false, false, &a(&["app", "--background"])));
+        assert!(!starts_closed(true, false, &a(&["app", "--window"])));
+    }
 
     #[test]
     fn the_empty_desktop_in_front_is_not_a_fullscreen_app() {

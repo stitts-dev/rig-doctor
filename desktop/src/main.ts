@@ -141,7 +141,7 @@ let api: Backend;
 
 const globe = new RouteGlobe($("globe"));
 
-/** The wallpaper's layers, home scene and menu, on this globe too. */
+/** The wallpaper's layers, home view and menu, on this globe too. */
 let world: World | null = null;
 
 /** The globe turns or stops, from the header's Spin or the menu's own switch. Both show it. */
@@ -163,9 +163,10 @@ async function mountLiveWorld(): Promise<void> {
     globe,
     globeEl: $("globe"),
     homeEl: $("home"),
-    badge: $<HTMLButtonElement>("badge"),
+    nav: $("nav"),
     menu: $("menu"),
     call: api.call,
+    on: api.on,
     app: { spinning: () => $("viewSpin").getAttribute("aria-pressed") === "true", spin, wallpaper: canShow ? wallpaper : undefined },
   });
   const stage = $("stage");
@@ -188,7 +189,7 @@ function pauseWhileMinimized(): void {
   const win = getCurrentWindow();
   const sync = async (): Promise<void> => {
     const seen = !(await win.isMinimized());
-    // Seen again, the world decides: the globe stays still behind an open home scene.
+    // Seen again, the world decides: the globe stays still behind an open home view.
     if (!seen || !world) globe.setPaused(!seen);
     world?.setActive(seen);
   };
