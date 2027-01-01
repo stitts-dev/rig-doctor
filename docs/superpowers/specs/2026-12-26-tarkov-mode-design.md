@@ -11,7 +11,8 @@ The deck's Match and Route keys and the mini screen's in-game numbers only know 
 | Data | Source |
 |---|---|
 | Map, server city, raid start and end, average ping of the last raid | Tarkov's own log files |
-| Where the player is, which way they face and how high up | The names of the screenshots the game's own key takes, which hold all three. The pictures are not opened |
+| Where the player is, which way they face and how high up | The names of the screenshots the game's own key takes, which hold all three. The pictures are read for the list below |
+| The extracts this player has | The game's own list, read by Windows' text recognition from a screenshot the player took with the game's key while it was up |
 | Which quests are active, per character (PvP, Season, PvE) | Quest messages in the same logs, replayed from the oldest log kept |
 | Which places have been marked | The game's own output log, which names the place and says when the marker is down |
 | Quest names, goals and items | `json.tarkov.dev`, the free public data the tarkov.dev site runs on; kept on disk and refreshed once a day, only while Tarkov runs |
@@ -51,11 +52,11 @@ While Tarkov runs:
 
 ## Rules
 
-- Reads log files, the names in the game's screenshot folder and the list of running programs. Never opens the game for reading, draws over it or sends it input.
+- Reads log files, the game's own screenshots from the raid that is on and the list of running programs. Never opens the game for reading, draws over it or sends it input.
 - The panel's own once-a-second look at the front window used to ask Windows for more access to that program than it needs. It now asks only for its name and path.
 - No quest, profile or name is in any request. The quest data is fetched whole. Icons and maps are fetched one by one when first shown, so the site could infer which items and maps this PC looks at. No IP address, login token, message text or other player's name is kept or passed on.
 - A marker counts for the character that was on, and only since its quest last started. One that two active goals could have wanted counts for neither, and goals to do in one raid are never taken as done.
-- A quest the public list doesn't know is left out.
+- A quest the public list doesn't know is left out, and the quests page says how many there are.
 - The game making a new character (`/client/game/profile/create` answered, in the `backend` log) means the character was reset, so its quests, sales and insurance from before that are dropped. The profile id stays the same. History keeps its raids. Only that call's address is looked for in that log, and nothing in it is kept.
 - A finished quest starting again means the same, for when that log is gone. **[call]**
 - A quest whose follow-up has started is finished, even when the log missed it. **[call]**

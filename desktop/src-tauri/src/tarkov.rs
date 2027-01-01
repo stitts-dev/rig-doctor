@@ -8,7 +8,7 @@
 
 use crate::panel::{Page, Panel};
 use crate::advisor;
-use crate::extracts::{ways, Listed, Output, Way};
+use crate::extracts::{merge, ways, Listed, Output, Way};
 use crate::placed::{Markers, Placed};
 use crate::position::{self, Here};
 use serde::{Deserialize, Serialize};
@@ -642,8 +642,9 @@ impl Book {
         seen.len() - 1
     }
 
-    /// The quests still active after these messages, oldest first.
-    fn active(&self, changes: &[Change]) -> Vec<&Value> {
+    /// The quests still active after these messages, oldest first, and how many more the public data
+    /// doesn't have.
+    fn active(&self, changes: &[Change]) -> (Vec<&Value>, usize) {
         let mut now: BTreeMap<&str, (usize, Quest)> = BTreeMap::new();
         for (i, (id, change, _)) in changes.iter().enumerate() {
             let known = self.tasks.get(id);
@@ -665,7 +666,9 @@ impl Book {
             .collect();
         let mut left: Vec<_> = now.into_iter().filter(|(id, (_, state))| *state == Quest::Started && !done.contains(id)).collect();
         left.sort_by_key(|(_, (i, _))| *i);
-        left.into_iter().filter_map(|(id, _)| self.tasks.get(id)).collect()
+        let known: Vec<&Value> = left.iter().filter_map(|(id, _)| self.tasks.get(*id)).collect();
+        let unknown = left.len() - known.len();
+        (known, unknown)
     }
 }
 
@@ -728,6 +731,8 @@ pub struct Active {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Needs {
     pub quests: Vec<Active>,
+    /// Active quests the public data doesn't have yet, as after a patch. Nothing else is known of them.
+    pub unknown: usize,
     /// What there is to do in a raid. Handing things over happens outside one, so it isn't here.
     pub goals: Vec<Goal>,
     /// Those the logs show are done.
@@ -757,7 +762,7 @@ fn done(book: &Book, changes: &[Change], placed: &[Placed]) -> HashSet<String> {
         let before = &changes[..changes.partition_point(|(.., at)| *at <= p.at)];
         forget(&mut done, before);
         let mut wanted = Vec::new();
-        for task in book.active(before) {
+        for task in book.active(before).0 {
             for o in task["objectives"].as_array().into_iter().flatten().filter(|o| book.marks(o)) {
                 let here = o["zones"].as_array().into_iter().flatten().any(|z| p.zones.iter().any(|m| z["id"] == **m));
                 if let (true, Some(quest), Some(goal)) = (here, task["id"].as_str(), o["id"].as_str().filter(|g| !done.contains_key(g))) {
@@ -779,8 +784,8 @@ fn done(book: &Book, changes: &[Change], placed: &[Placed]) -> HashSet<String> {
 /// What the active quests ask for. `done` are the goals known to be done, and `map` is the raid's
 /// while one is on: what is worth most on it then comes first.
 fn needs(book: &Book, changes: &[Change], done: &HashSet<String>, map: Option<&str>) -> Needs {
-    let active = book.active(changes);
-    let mut out = Needs { exits: book.exits.clone(), ..Needs::default() };
+    let (active, unknown) = book.active(changes);
+    let mut out = Needs { unknown, exits: book.exits.clone(), ..Needs::default() };
     let mut quests = Vec::new();
     for task in active {
         let quest = book.say(&task["name"]);
@@ -921,8 +926,6 @@ fn book(dir: &Path, mode: &str) -> Option<Book> {
         None => kept(),
     }
 }
-
-// ---------- while the game runs ----------
 
 // ---------- news and history ----------
 
@@ -1206,108 +1209,82 @@ impl Tarkov {
     }
 }
 
-/// What the deck and the mini screen read. None while the game isn't running. Beside it, how far the
-/// player has looked at the news, every raid in the logs, kept after the game closes, and the list
-/// of extracts read last, with when its raid began.
+/// What the deck and the mini screen read.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<Tarkov>>, Mutex<Option<Marks>>, Mutex<Vec<Played>>, Mutex<Option<(String, Vec<Listed>)>>);
+pub struct Watch {
+    /// None while the game isn't running.
+    now: Mutex<Option<Tarkov>>,
+    /// How far the player has looked at the news.
+    marks: Mutex<Option<Marks>>,
+    /// Every raid in the logs, kept after the game closes.
+    played: Mutex<Vec<Played>>,
+    /// The list of extracts as read so far, with when its raid began.
+    extracts: Mutex<Option<(String, Vec<Listed>)>>,
+}
 
 impl Watch {
     pub fn now(&self) -> Option<Tarkov> {
-        self.0.lock().ok()?.clone()
+        self.now.lock().ok()?.clone()
     }
 
     pub fn played(&self) -> Vec<Played> {
-        self.2.lock().map(|p| p.clone()).unwrap_or_default()
+        self.played.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    /// Reads the game's list of extracts off the screen, for the raid that is on. Says whether the
-    /// list was up.
-    pub fn read_extracts(&self) -> Result<bool, String> {
-        let since = self.now().and_then(|t| t.raid?.since).ok_or("No raid is on.")?;
-        let Some(names) = crate::extracts::look()? else { return Ok(false) };
-        *self.3.lock().map_err(|e| e.to_string())? = Some((since, names));
-        Ok(true)
+    /// Reads the game's list of extracts from a screenshot the player took in the raid that began then,
+    /// and logs what came of it. Says whether there is more to show.
+    fn read_extracts(&self, since: &str, shot: &Path, log: &Path) -> bool {
+        let read = crate::extracts::read(shot);
+        let kept = matches!(&read, Ok(Some(names)) if self.keep(since, names.clone()));
+        let said = match &read {
+            Ok(Some(names)) => format!("read {} names, {} known", names.len(), self.extracts(Some(since)).map_or(0, |n| n.len())),
+            Ok(None) => "no list in the screenshot".into(),
+            Err(e) => e.clone(),
+        };
+        let before = std::fs::read_to_string(log).unwrap_or_default();
+        let mut lines: Vec<&str> = before.lines().collect();
+        lines.drain(..lines.len().saturating_sub(49));
+        let line = format!("raid {since}, at {}: {said}", crate::geoip::now_secs());
+        lines.push(&line);
+        let _ = std::fs::write(log, lines.join("\n") + "\n");
+        kept
     }
 
-    /// Reads the list for a raid as it comes up by itself, and again each time the player brings it
-    /// up, since an exit can close, until the raid is over. Each try is logged. `fresh` is false
-    /// for a raid that was on already when the app started.
-    #[cfg(windows)]
-    fn sync_extracts(&self, since: &str, fresh: bool, log: &Path) {
-        let on = || self.now().and_then(|t| t.raid?.since).as_deref() == Some(since);
-        let note = |what: &str| {
-            let kept = std::fs::read_to_string(log).unwrap_or_default();
-            let mut lines: Vec<&str> = kept.lines().collect();
-            lines.drain(..lines.len().saturating_sub(49));
-            let line = format!("raid {since}, at {}: {what}", crate::geoip::now_secs());
-            lines.push(&line);
-            let _ = std::fs::write(log, lines.join("\n") + "\n");
-        };
-        let read = |when: &str| {
-            let done = self.read_extracts();
-            let said = match &done {
-                Ok(true) => format!("read {} names", self.extracts(Some(since)).map_or(0, |n| n.len())),
-                Ok(false) => "the list wasn't up".into(),
-                Err(e) => e.clone(),
-            };
-            note(&format!("{when}, {said}"));
-            done == Ok(true)
-        };
-        // The list fills in line by line, so it is read until it has stopped growing.
-        let mut most: Option<Vec<Listed>> = None;
-        for _ in 0..if fresh { 4 } else { 0 } {
-            if !on() {
-                break;
-            }
-            let found = read("as it began").then(|| self.extracts(Some(since))).flatten();
-            let grew = found.as_ref().map_or(0, Vec::len) > most.as_ref().map_or(0, Vec::len);
-            if grew {
-                most = found;
-            } else if most.is_some() {
-                break;
-            }
-            std::thread::sleep(EVERY);
+    /// Puts a reading with the ones before it in the same raid. One name alone doesn't start a list:
+    /// the compass has an exit's code too, and any words after it would pass for that exit's name.
+    fn keep(&self, since: &str, names: Vec<Listed>) -> bool {
+        let before = self.extracts(Some(since)).unwrap_or_default();
+        if before.is_empty() && names.len() < 2 {
+            return false;
         }
-        if let (Some(names), Ok(mut kept)) = (most, self.3.lock()) {
-            *kept = Some((since.into(), names));
-        }
-        note("listening for its key");
-        while crate::extracts::wait_for_key(on) {
-            // It takes a moment to come up.
-            std::thread::sleep(Duration::from_millis(800));
-            if !read("on its key") {
-                // Asked again at once, the NVIDIA app takes none.
-                std::thread::sleep(EVERY);
-                read("on its key, again");
-            }
-        }
+        let Ok(mut kept) = self.extracts.lock() else { return false };
+        *kept = Some((since.into(), merge(&before, names)));
+        true
     }
 
     /// The list read for the raid that began then.
     fn extracts(&self, since: Option<&str>) -> Option<Vec<Listed>> {
-        self.3.lock().ok()?.as_ref().filter(|(at, _)| Some(at.as_str()) == since).map(|(_, names)| names.clone())
+        self.extracts.lock().ok()?.as_ref().filter(|(at, _)| Some(at.as_str()) == since).map(|(_, names)| names.clone())
     }
 
     /// Takes a deck key's press and says which page shows the result.
     pub fn press(&self, key: Key, page: Page) -> Result<Page, String> {
-        let mut now = self.0.lock().map_err(|e| e.to_string())?;
+        let mut now = self.now.lock().map_err(|e| e.to_string())?;
         let t = now.as_mut().ok_or("Tarkov isn't running.")?;
         let (view, page) = t.press(key, page).ok_or("No quest to show.")?;
         t.view = view;
         Ok(page)
     }
 
-    /// Puts new readings in, keeping what the keys picked. A new raid moves the map page to its map.
     /// The Items key: what is there now has been seen, or with `clear`, dealt with.
     pub fn looked(&self, clear: bool) -> Result<(), String> {
-        let mut now = self.0.lock().map_err(|e| e.to_string())?;
+        let mut now = self.now.lock().map_err(|e| e.to_string())?;
         let t = now.as_mut().ok_or("Tarkov isn't running.")?;
         t.news.fresh = None;
         if clear {
             t.news = News::default();
         }
-        if let Some(m) = self.1.lock().map_err(|e| e.to_string())?.as_mut() {
+        if let Some(m) = self.marks.lock().map_err(|e| e.to_string())?.as_mut() {
             m.seen = SEEN_ALL.into();
             if clear {
                 m.cleared = SEEN_ALL.into();
@@ -1319,7 +1296,7 @@ impl Watch {
     /// The marks, with a key press turned into the time of the newest thing it covered. The first
     /// time ever, everything already in the logs is old news. Says whether they changed.
     fn marks(&self, newest: &str) -> (Marks, bool) {
-        let Ok(mut marks) = self.1.lock() else { return (Marks::default(), false) };
+        let Ok(mut marks) = self.marks.lock() else { return (Marks::default(), false) };
         let before = marks.clone();
         let m = marks.get_or_insert_with(|| Marks { seen: SEEN_ALL.into(), cleared: SEEN_ALL.into() });
         for at in [&mut m.seen, &mut m.cleared] {
@@ -1330,10 +1307,11 @@ impl Watch {
         (m.clone(), before.as_ref() != Some(&*m))
     }
 
+    /// Puts new readings in, keeping what the keys picked. A new raid moves the map page to its map.
     /// Answers whether a raid just ended.
     fn put(&self, r: Reading) -> bool {
         let Reading { raid, last, needs, found, news, history, ways, listed, trail } = r;
-        let Ok(mut now) = self.0.lock() else { return false };
+        let Ok(mut now) = self.now.lock() else { return false };
         let (mut view, before, was) = now.take().map_or_else(Default::default, |t| (t.view, t.raid, t.trail));
         let ended = raid.is_none() && before.is_some();
         if let Some(r) = raid.as_ref().filter(|r| before.as_ref().is_none_or(|b| b.map != r.map)) {
@@ -1399,6 +1377,8 @@ pub async fn tarkov_picture(app: AppHandle, name: String) -> Result<tauri::ipc::
 /// Stands for "everything so far" until the logs say what the newest thing is.
 const SEEN_ALL: &str = "all";
 
+// ---------- while the game runs ----------
+
 /// Stops holding one of Tarkov's pages, and says which. Another page someone holds stays.
 fn let_go(panel: &Panel) -> Option<Page> {
     let mut hold = panel.hold.lock().ok()?;
@@ -1414,30 +1394,27 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
     let mut books: HashMap<&'static str, Book> = HashMap::new();
     let mut retry: Option<std::time::Instant> = None;
     let kept = dir.join("marks.json");
-    if let Ok(mut m) = watch.1.lock() {
+    if let Ok(mut m) = watch.marks.lock() {
         *m = std::fs::read_to_string(&kept).ok().and_then(|t| serde_json::from_str(&t).ok());
     }
     // The page let go when the last raid ended, to bring back if that was only a change of map.
     let mut held: Option<Page> = None;
     let mut raiding = false;
-    let shots = position::folder();
+    let folder = position::folder();
     let mut output = Output::default();
     let mut markers = Markers::load(dir.join("markers.json"));
-    // When the raid that is on began.
-    let mut began: Option<String> = None;
-    let mut first = true;
-    // How many screenshots the raid had.
-    let mut been = 0;
+    // How many screenshots the raid had, and whether the last of them changed the extracts.
+    let (mut been, mut found) = (0, false);
     loop {
         let logs = crate::panel::program_path(GAME).and_then(|exe| Some(Path::new(&exe).parent()?.join("Logs")));
         let Some(logs) = logs else {
-            let was = watch.0.lock().ok().and_then(|mut w| w.take());
+            let was = watch.now.lock().ok().and_then(|mut w| w.take());
             if was.is_some() {
                 // Its pages are gone, so a deck key can't go on holding one.
                 let_go(panel);
                 // Read again next time, with that day's quest data.
                 (reader, books, retry) = (Reader::default(), HashMap::new(), None);
-                (output, began, first) = (Output::default(), None, false);
+                output = Output::default();
             }
             std::thread::sleep(IDLE_EVERY);
             continue;
@@ -1461,10 +1438,11 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
             }
         }
         // Asked before the names are read, so one saved meanwhile is not missed.
-        let seen = shots.as_deref().and_then(position::changed);
-        let trail = since.as_deref().zip(shots.as_deref()).map_or_else(Vec::new, |(since, dir)| position::trail(dir, since));
+        let seen = folder.as_deref().and_then(position::changed);
+        let shots = since.as_deref().zip(folder.as_deref()).map_or_else(Vec::new, |(since, dir)| position::shots(dir, since));
+        let trail: Vec<Here> = shots.iter().map(|(_, here)| *here).collect();
         let past = history(&log.played);
-        if let Ok(mut p) = watch.2.lock().map_err(drop) {
+        if let Ok(mut p) = watch.played.lock().map_err(drop) {
             if p.last() != log.played.last() || p.len() != log.played.len() {
                 p.clone_from(&log.played);
             }
@@ -1497,21 +1475,18 @@ fn follow(watch: &Arc<Watch>, panel: &Panel, dir: &Path, look: impl Fn()) {
             }
         }
         raiding = log.raid.is_some();
-        if began != since {
-            began.clone_from(&since);
-            #[cfg(windows)]
-            if let Some(since) = since {
-                let (watch, log) = (watch.clone(), dir.join("extracts.log"));
-                std::thread::spawn(move || watch.sync_extracts(&since, !first, &log));
-            }
-        }
-        first = false;
-        if trail.len() > been {
+        if trail.len() > been || found {
             // The mini screen would ask by itself only once a second.
             look();
         }
-        been = trail.len();
-        match shots.as_deref().filter(|_| raiding) {
+        // The place shows first, since reading the picture takes a moment.
+        let new = shots.get(been..).unwrap_or_default();
+        found = since.as_deref().is_some_and(|since| new.iter().fold(false, |found, (shot, _)| watch.read_extracts(since, shot, &dir.join("extracts.log")) || found));
+        been = shots.len();
+        if found {
+            continue;
+        }
+        match folder.as_deref().filter(|_| raiding) {
             Some(dir) => position::wait(dir, seen, EVERY),
             None => std::thread::sleep(EVERY),
         }
@@ -1662,6 +1637,19 @@ mod tests {
     }
 
     #[test]
+    fn a_raids_extracts_add_up_and_the_next_raid_starts_over() {
+        let list = |n: usize| (0..n).map(|i| Listed::for_test(&format!("Exit {}", "abcdefghijk".repeat(i + 1)))).collect::<Vec<_>>();
+        let w = Watch::default();
+        let known = |since: &str| w.extracts(Some(since)).map_or(0, |n| n.len());
+        for (n, all) in [(1, 0), (8, 8), (11, 11), (1, 11), (11, 11)] {
+            assert_eq!(w.keep("t1", list(n)), all > 0);
+            assert_eq!(known("t1"), all);
+        }
+        assert!(w.keep("t2", list(2)));
+        assert_eq!((known("t1"), known("t2")), (0, 2));
+    }
+
+    #[test]
     fn marks_start_at_now_and_follow_the_key() {
         let w = Watch::default();
         assert_eq!(w.marks("t5"), (Marks { seen: "t5".into(), cleared: "t5".into() }, true), "what was there before is old news");
@@ -1720,7 +1708,7 @@ mod tests {
     }
     fn active(all: &[(&str, Quest)]) -> Vec<String> {
         let b = a_book();
-        b.active(&changes(all)).iter().map(|t| b.say(&t["name"])).collect()
+        b.active(&changes(all)).0.iter().map(|t| b.say(&t["name"])).collect()
     }
 
     #[test]
@@ -1732,6 +1720,9 @@ mod tests {
         assert_eq!(active(&[("q3", Started), ("q3", Finished), ("q3", Started)]), ["Third"], "this one repeats");
         assert_eq!(active(&[("q2", Started), ("q1", Finished), ("q1", Started)]), ["First"], "a reset character");
         assert_eq!(active(&[("unknown", Started)]), [""; 0]);
+        let unknown = |all: &[(&str, Quest)]| a_book().active(&changes(all)).1;
+        assert_eq!(unknown(&[("q1", Started), ("new", Started), ("new", Started), ("newer", Started)]), 2, "started again is still one");
+        assert_eq!(unknown(&[("new", Started), ("newer", Started), ("new", Finished), ("newer", Failed)]), 0);
     }
 
     #[test]
@@ -1860,9 +1851,9 @@ mod tests {
             let file = std::fs::File::create(dir.join(format!("2026-12-08[19-{minute}]_{x}, 2, 3_0, 0, 0, 1_9.90 (0).png"))).unwrap();
             file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
         }
-        let trail = position::trail(&dir, &since);
+        let trail = position::shots(&dir, &since);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(trail, [Here { x: 2.0, y: 2.0, z: 3.0, turn: 0.0 }]);
+        assert_eq!(trail, [(dir.join("2026-12-08[19-33]_2, 2, 3_0, 0, 0, 1_9.90 (0).png"), Here { x: 2.0, y: 2.0, z: 3.0, turn: 0.0 })]);
     }
 
     #[test]

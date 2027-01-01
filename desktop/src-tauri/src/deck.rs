@@ -374,7 +374,7 @@ impl Host for App {
         state["clip"] = json!(crate::desk::replay_on().map(|on| json!({ "on": on })));
         state["match"] = json!(*self.game.lock().map_err(|e| e.to_string())?);
         // The mini screen has the quests. The keys have room for the raid.
-        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "quests": t.view.quests, "found": t.found, "news": t.news.fresh })));
+        state["tarkov"] = json!(tarkov.map(|t| json!({ "front": snap.game.as_deref() == Some("Escape from Tarkov"), "raid": t.raid, "last": t.last, "picked": t.view.quest.is_some(), "map": t.view.map, "quests": t.view.quests, "found": t.found, "news": t.news.fresh })));
         state["chat"] = json!({ "busy": snap.chat.busy, "any": snap.chat.any(), "ready": snap.chat.ready() });
         state["coach"] = json!(self.app.state::<Arc<crate::coach::Watch>>().now().map(|c| json!({ "front": snap.league && snap.mode == "game", "on": c.on, "any": c.home.is_some(), "fresh": c.fresh })));
         state["globe"] = json!({ "on": crate::wallpaper::on(&self.app) });
@@ -402,11 +402,6 @@ impl Host for App {
             "/tarkov/map/other" => self.steer(Key::OtherMap),
             "/tarkov/zoom" => self.steer(Key::Zoom),
             "/tarkov/layer" => self.steer(Key::Layer),
-            "/tarkov/extracts" => match self.app.state::<Arc<crate::tarkov::Watch>>().read_extracts() {
-                Ok(true) => self.hold_tarkov(Page::Map),
-                Ok(false) => Err("The list isn't up. Press O twice first.".into()),
-                Err(e) => Err(e),
-            },
             "/tarkov/next" => self.steer(Key::Next),
             "/tarkov/previous" => self.steer(Key::Previous),
             "/tarkov/wiki" => self.wiki(),

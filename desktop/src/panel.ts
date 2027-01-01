@@ -38,6 +38,8 @@ interface Tarkov {
   /** Null until the public quest data has been read. */
   needs: {
     quests: { name: string }[];
+    /** Active quests the public data doesn't have yet. */
+    unknown: number;
     goals: { quest: string; text: string; count: number; maps: string[]; spots: { map: string; x: number; z: number }[] }[];
     /** Those the logs show are done. In a raid the others are in order of worth. */
     done: { quest: string; text: string }[];
@@ -385,7 +387,7 @@ function renderMap({ raid, needs, view, ways: open, listed, trail }: Tarkov): vo
     text("mapWays", "");
   } else {
     text("mapTitle", !mine ? "Extracts" : `${listed ? "Your" : "Possible"} ${raid.scav ? "Scav " : ""}extracts`);
-    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "To see only yours: O twice, then hold Zoom." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
+    text("mapWays", !mine ? "■ PMC  □ Scav  ○ Transit" : !listed ? "To see only yours: O twice, then take a screenshot in the game." : lost.length ? `Not on the map: ${lost.join(", ")}` : "");
   }
   // The game's list in its own order, or until it is read, the Scav exits the logs say a PMC was given.
   const rows = view.quests || !mine ? [] : open.filter((e) => e.who !== "transit" && (listed || (e.who === "scav" && !raid.scav)));
@@ -619,6 +621,7 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
   unit("raidCpu", String(Math.round(snap.cpu_pct)), "%");
 
   if (!needs) {
+    text("questsUnknown", "");
     for (const p of ["quests", "items", "quest"] as Page[]) rows(p, p, [], "Waiting for quest data");
     return;
   }
@@ -627,6 +630,7 @@ function renderTarkov(t: Tarkov, snap: Snapshot): void {
   $("advice").hidden = !advise;
   $("questsLabel").hidden = $("questsList").hidden = advise;
   if (advise) renderAdvice(needs);
+  text("questsUnknown", needs.unknown ? `${needs.unknown} more ${needs.unknown === 1 ? "quest" : "quests"} not in the data yet` : "");
   if (raid) {
     const here = goals.filter((g) => g.maps.includes(raid.map));
     const anywhere = goals.filter((g) => !g.maps.length);
