@@ -10,6 +10,9 @@ const PORT = 1420;
 function devCsp(): string {
   const conf = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8"));
   const csp: Record<string, string> = { ...conf.app.security.csp };
+  // The app adds this itself, only in a build with `unofficial-home` (src-tauri/src/blink.rs). The
+  // dev server can't know how the app was built, so it always allows it.
+  csp["media-src"] = "'self' blob:";
   csp["connect-src"] = `${csp["connect-src"]} ws://127.0.0.1:${PORT} ws://localhost:${PORT}`;
   return Object.entries(csp)
     .map(([k, v]) => `${k} ${v}`)
