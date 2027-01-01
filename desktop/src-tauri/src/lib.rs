@@ -13,6 +13,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub mod arrange;
 pub mod billing;
+#[cfg(feature = "unofficial-home")]
+pub mod blink;
 pub mod deaths;
 pub mod deck;
 pub mod devices;
@@ -771,6 +773,15 @@ fn tailscale_peers() -> Result<Vec<TsPeer>, String> {
     Ok(out)
 }
 
+/// The app's configuration as built, with what a feature adds to it.
+fn context() -> tauri::Context {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(feature = "unofficial-home")]
+    blink::allow_video(context.config_mut());
+    context
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -930,10 +941,34 @@ pub fn run() {
             home::home_naming_fit,
             home::home_naming_close,
             home::home_open_claude,
-            home::home_scan
+            home::home_scan,
+            home::home_extras,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_cameras,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_camera_picture,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_camera_snap,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_cameras_arm,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_camera_watch,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_camera_stop,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_blink_sign_in,
+            #[cfg(feature = "unofficial-home")]
+            blink::home_blink_sign_out
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(context())
+        .expect("error while running tauri application")
+        .run(|_, _event| {
+            // An open live view is ended, and Blink told, before the app goes.
+            #[cfg(feature = "unofficial-home")]
+            if let tauri::RunEvent::Exit = _event {
+                blink::shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

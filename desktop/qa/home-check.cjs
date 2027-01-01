@@ -18,6 +18,8 @@ async function open(browser, page_, w, h, patch = '') {
   const page = await browser.newPage({ viewport: { width: w, height: h } });
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(String(e)));
+  // Home as the usual build has it. qa/cameras-check.cjs checks it with cameras.
+  await page.addInitScript(() => localStorage.setItem('mock.cameras', 'off'));
   await page.route('**/src/backend.ts*', async (route) => {
     const r = await route.fetch();
     route.fulfill({ response: r, body: (await r.text()) + '\n' + patch });

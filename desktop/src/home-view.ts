@@ -3,6 +3,8 @@
 // it shows and feeds it. Everything works with the mouse alone: the wallpaper is never sent the
 // keyboard, so typing a name opens a small window of its own (naming.ts).
 
+import { HomeCameras } from "./home-cameras";
+
 export type Kind = "camera" | "light" | "other";
 export interface Agent { name: string; project: string; state: "waiting" | "working" | "idle"; said: string }
 export interface Device {
@@ -62,6 +64,8 @@ export interface HomeOptions {
   call: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
   /** Asks for the lists again, now. */
   refresh: () => Promise<void>;
+  /** The build turned out to have cameras. */
+  onExtras: () => void;
 }
 
 export class HomeView {
@@ -86,13 +90,17 @@ export class HomeView {
     el("button", { cls: "hv-btn", text: "Cancel", key: "no", click: () => this.ask(false) }),
   );
 
+  readonly cameras: HomeCameras;
+
   constructor(root: HTMLElement, private o: HomeOptions) {
+    this.cameras = new HomeCameras(o.call, o.onExtras);
     this.say.setAttribute("role", "status");
     root.append(el("div", { cls: "hv" }, el("header", { cls: "hv-head" }, el("h1", { text: "Home" }), this.say, this.find, this.confirm), this.body));
   }
 
   /** Closes what is open in the page. False when nothing was. */
   cancel(): boolean {
+    if (this.cameras.cancel()) return true;
     if (this.naming == null && !this.asking) return false;
     if (this.asking) this.ask(false);
     else this.choose(null);
@@ -107,9 +115,15 @@ export class HomeView {
     this.draw();
   }
 
+  /** Whether Home can be seen, and whether its Cameras switch is on. */
+  setCameras(visible: boolean, on: boolean): void {
+    this.cameras.set(visible, on);
+    this.draw();
+  }
+
   /** Writes the page again, but only when something on it changed. Focus and scroll stay put. */
   private draw(): void {
-    const now = JSON.stringify([this.agents, this.devices, this.show, this.naming, this.looking, this.asking, this.note]);
+    const now = JSON.stringify([this.agents, this.devices, this.show, this.naming, this.looking, this.asking, this.note, this.cameras.shown]);
     if (now === this.drawn) return;
     this.drawn = now;
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
@@ -121,8 +135,14 @@ export class HomeView {
     this.find.hidden ||= this.asking;
     this.confirm.hidden = !this.asking || !this.show.devices;
     this.find.textContent = this.looking ? "Looking…" : "Find devices";
-    this.body.replaceChildren(...[this.show.agents ? this.agentList() : null, this.show.devices ? this.deviceList() : null].filter((n) => !!n));
-    if (!this.show.agents && !this.show.devices) this.body.append(el("p", { cls: "hv-none", text: "Both lists are turned off. Turn them on in the menu, bottom right." }));
+    // The camera card stays where it is: taking it out would interrupt its video.
+    const cameras = this.cameras.shown ? this.cameras.el : null;
+    if (cameras && !cameras.isConnected) this.body.append(cameras);
+    for (const n of [...this.body.children]) if (n !== cameras) n.remove();
+    if (this.show.agents) this.body.insertBefore(this.agentList(), cameras);
+    if (this.show.devices) this.body.append(this.deviceList());
+    this.body.classList.toggle("cams", !!cameras);
+    if (!this.show.agents && !this.show.devices && !cameras) this.body.append(el("p", { cls: "hv-none", text: "Both lists are turned off. Turn them on in the menu, bottom right." }));
     this.body.classList.toggle("one", !(this.show.agents && this.show.devices));
     this.body.scrollTop = scrolled;
     if (focused) this.body.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus({ preventScroll: true });

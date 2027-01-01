@@ -723,6 +723,9 @@ function mockBackend(): Backend {
           return undefined as T;
         }
         default:
+          // Sample cameras, for `pnpm dev` and the checks only: a release build carries none of it.
+          if (import.meta.env.DEV && /^home_(extras$|camera|blink_)/.test(cmd)) return (await import("./replay-cameras")).replayCameras<T>(cmd, args, emit);
+          if (cmd === "home_extras") return [] as T;
           throw new Error(`mock: unknown command ${cmd}`);
       }
     },

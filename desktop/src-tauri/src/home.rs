@@ -235,11 +235,22 @@ fn with_known<T>(app: &AppHandle, f: impl FnOnce(&mut Store, &mut HashMap<[u8; 6
 }
 
 /// Only the windows that show the home view may change it or look round the network.
-fn may(label: &str) -> Result<(), String> {
+pub(crate) fn may(label: &str) -> Result<(), String> {
     if label == "main" || label == NAMING_WINDOW || label.starts_with("wallpaper-") {
         Ok(())
     } else {
         Err("Not from this window.".into())
+    }
+}
+
+/// What this build has beyond the usual, so a page knows what to show. "cameras" only in a build
+/// with `unofficial-home`.
+#[tauri::command]
+pub fn home_extras() -> Vec<&'static str> {
+    if cfg!(feature = "unofficial-home") {
+        vec!["cameras"]
+    } else {
+        Vec::new()
     }
 }
 
@@ -781,6 +792,11 @@ mod tests {
         for no in ["panel", "wallpaper", ""] {
             assert!(may(no).is_err(), "{no}");
         }
+    }
+
+    #[test]
+    fn extras_follow_the_feature() {
+        assert_eq!(home_extras().contains(&"cameras"), cfg!(feature = "unofficial-home"));
     }
 
     #[test]
