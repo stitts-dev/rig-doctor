@@ -267,12 +267,25 @@ pub fn home_name(app: AppHandle, window: WebviewWindow, id: u32, name: String, k
     Ok(())
 }
 
-/// What a device was named, for the naming box.
+/// What is known of a device, for the naming box to start from.
 #[derive(Serialize)]
 pub struct Naming {
     pub id: u32,
+    /// The name it has now, from here or from the network. Empty when it has none.
     pub name: String,
+    /// What it was said to be, or else what it looks like.
     pub kind: Option<Kind>,
+    /// The last part of its address, for a device with no name.
+    pub ends: Option<u8>,
+}
+
+fn naming_of(id: u32, given: Option<&crate::devices::Known>, seen: Option<&Device>) -> Naming {
+    Naming {
+        id,
+        name: given.map(|d| d.name.clone()).or_else(|| seen.filter(|d| d.named).map(|d| d.name.clone())).unwrap_or_default(),
+        kind: given.map(|d| d.kind).or_else(|| seen.and_then(|d| d.hint)),
+        ends: seen.and_then(|d| d.ends),
+    }
 }
 
 /// Opens the naming box: a small window of its own, because the wallpaper is never sent the keyboard.
@@ -300,13 +313,16 @@ pub async fn home_name_box(app: AppHandle, window: WebviewWindow, id: u32) -> Re
 
 /// Which device the naming box is for.
 #[tauri::command]
-pub fn home_naming(app: AppHandle, window: WebviewWindow) -> Result<Option<Naming>, String> {
+pub async fn home_naming(app: AppHandle, window: WebviewWindow) -> Result<Option<Naming>, String> {
     may(window.label())?;
     let Some(id) = *NAMING.lock().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
-    with_known(&app, |store, _| {
-        let given = store.given(id);
-        Some(Naming { id, name: given.map(|d| d.name.clone()).unwrap_or_default(), kind: given.map(|d| d.kind) })
+    tauri::async_runtime::spawn_blocking(move || {
+        // A device that has left the network since can still be renamed.
+        let seen = devices(&app).unwrap_or_default();
+        with_known(&app, |store, _| Some(naming_of(id, store.given(id), seen.iter().find(|d| d.id == id))))
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -706,6 +722,22 @@ mod tests {
         let heard = HashMap::from([(rows[0].mac, Heard { ports: vec![554], ..Default::default() })]);
         let d = devices_from("PC", None, &rows, &mut Store::default(), &heard, &|_| None);
         assert_eq!((d[1].hint, d[1].kind, d[1].named), (Some(Kind::Camera), None, false));
+    }
+
+    #[test]
+    fn the_naming_box_starts_from_what_is_known() {
+        let rows = [n(7, 2, true)];
+        let heard = HashMap::from([(rows[0].mac, Heard { ports: vec![554], ..Default::default() })]);
+        let mut store = Store::default();
+        let id = store.id_of(rows[0].mac);
+        let unnamed = devices_from("PC", None, &rows, &mut store, &heard, &|_| None);
+        let b = naming_of(id, store.given(id), Some(&unnamed[1]));
+        assert_eq!((b.name.as_str(), b.kind, b.ends), ("", Some(Kind::Camera), Some(7)), "the guess, to be agreed with");
+        let network = devices_from("PC", None, &rows, &mut store, &heard, &|_| Some("sample-cam".into()));
+        assert_eq!(naming_of(id, store.given(id), Some(&network[1])).name, "sample-cam");
+        store.rename(id, "Porch", Kind::Light).unwrap();
+        let b = naming_of(id, store.given(id), None);
+        assert_eq!((b.name.as_str(), b.kind, b.ends), ("Porch", Some(Kind::Light), None), "what was said wins, even once it has left");
     }
 
     #[test]
